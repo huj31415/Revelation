@@ -20,7 +20,7 @@
 	const int 	colortex7Format 			= RGBA16UI;
 	const int 	colortex8Format 			= RGBA16_SNORM;
 	const int 	colortex9Format 			= RGBA16F;
-	// const int 	colortex10Format 			= ;
+//	const int 	colortex10Format 			= ;
 	const int 	colortex11Format 			= RGB32UI;
 	const int 	colortex12Format 			= RG16;
 	const int 	colortex13Format 			= R8I;
@@ -36,16 +36,16 @@
 	const bool	colortex0Clear				= false;
 	const bool 	colortex1Clear				= false;
 	const bool	colortex2Clear				= false;
-	const bool	colortex3Clear				= true;
+	const bool	colortex3Clear				= false;
 	const bool	colortex4Clear				= false;
 	const bool  colortex5Clear				= false;
-	const bool  colortex6Clear				= true;
-	const bool	colortex7Clear				= true;
-	const bool	colortex8Clear				= true;
+	const bool  colortex6Clear				= false;
+	const bool	colortex7Clear				= false;
+	const bool	colortex8Clear				= false;
 	const bool	colortex9Clear				= false;
 	const bool 	colortex10Clear				= false;
 	const bool 	colortex11Clear				= false;
-	const bool 	colortex12Clear				= true;
+	const bool 	colortex12Clear				= false;
 	const bool 	colortex13Clear				= false;
 	const bool 	colortex14Clear				= false;
 	const bool 	colortex15Clear				= false;
@@ -78,7 +78,7 @@
 	|	colortex7	|   rgba16ui        |	Full res  	|	Material data
 	|	colortex8	|   rgba16_snorm    |	Full res  	|	Normal data -> Motion vector
 	|	colortex9	|   rgba16f     	|	Full res	|	Cloud history
-	|	colortex10	|                   |				|	Unused
+	|	colortex10	|                   |	        	|	Unused
 	|	colortex11	|   rgb32ui         |	Half res  	|	Volumetric fog, linear depth
 	|	colortex12	|   rg16          	|	Full res	|	Parallax offset -> Water data
 	|	colortex13	|   r8i	        	|	Full res  	|	Cloud frame index

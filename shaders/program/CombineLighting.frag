@@ -44,6 +44,9 @@ out vec3 sceneOut;
 
 #include "/lib/lighting/Common.glsl"
 #include "/lib/lighting/shadow/Render.glsl"
+#ifdef HANDHELD_LIGHTING
+	#include "/lib/lighting/Handheld.glsl"
+#endif
 
 #if AO_ENABLED > 0 && !defined SSILVB_ENABLED
 	#include "/lib/lighting/SSAO.glsl"
@@ -92,7 +95,7 @@ void main() {
 	vec2 screenCoord = gl_FragCoord.xy * scaledTexelSize;
 
 	uvec4 materialPack = loadMaterialPack(texelPos);
-	uint materialID = materialPack.y;
+	uint materialID = materialPack.y & MATERIAL_ID_MASK;
 
 	vec3 albedo = FetchBaseColor(texelPos);
 
@@ -100,7 +103,8 @@ void main() {
 
 	sceneOut = vec3(0.0);
 
-	if (materialID == 0u) { // Sky
+	if (materialID == MAT_SKY) { // Sky
+    #if defined DIMENSION_OVERWORLD
 		vec3 viewDir  = ScreenToViewDir(screenCoord);
 		vec3 worldDir = mat3(gbufferModelViewInverse) * viewDir;
 
@@ -135,6 +139,7 @@ void main() {
 
 			sceneOut += celestial * transmittance;
 		}
+    #endif // DIMENSION_OVERWORLD
 	} else {
 		vec3 screenPos = vec3(screenCoord, loadDepth0(texelPos));
         #ifdef PARALLAX_SHADOW
@@ -149,7 +154,8 @@ void main() {
 		#endif
 
 		// Hand-depth correction
-		if (screenPos.z < 0.56) {
+        bool handMask = screenPos.z < 0.56;
+		if (handMask) {
 			screenPos.z = screenPos.z * rcp(MC_HAND_DEPTH) + (0.5 - 0.5 / MC_HAND_DEPTH);
 		}
 
@@ -160,35 +166,23 @@ void main() {
 		vec3 worldDir = worldPos / viewDist;
 		worldPos += gbufferModelViewInverse[3].xyz;
 
-		vec3 geoNormal, worldNormal;
-		FetchNormalData(texelPos, geoNormal, worldNormal);
+		vec3 worldGeoNormal, worldNormal;
+		FetchNormalData(texelPos, worldGeoNormal, worldNormal);
 		vec3 viewNormal = mat3(gbufferModelView) * worldNormal;
+        vec3 viewGeoNormal = mat3(gbufferModelView) * worldGeoNormal;
 
 		vec2 lightmap = Unpack2x8U(materialPack.x);
+        // #if !defined DIMENSION_OVERWORLD
+        //     lightmap.y = 1.0;
+        // #endif
+
 		vec4 specularTex = ExtractSpecularTex(materialPack);
 
 		Material material = GetMaterialData(specularTex, albedo);
 
 		float sssAmount = 0.0;
 		#if SUBSURFACE_SCATTERING_MODE < 2
-			// Hard-coded sss amount for certain materials
-			switch (materialID) {
-				case 1000u: case 1001u: case 1002u: case 1003u: case 27u: case 28u: // Plants
-					sssAmount = 0.6;
-					break;
-				case 13u: // Leaves
-					sssAmount = 0.8;
-					break;
-				case 37u: case 39u: // Weak SSS
-					sssAmount = 0.5;
-					break;
-				case 38u: case 51u: // Strong SSS
-					sssAmount = 0.8;
-					break;
-				case 40u: // Particles
-					sssAmount = 0.3;
-					break;
-			}
+			sssAmount = BuiltinSubsurface(materialID);
 		#endif
 		#if TEXTURE_FORMAT == 0 && SUBSURFACE_SCATTERING_MODE > 0 && defined MC_SPECULAR_MAP
 			sssAmount = max(sssAmount, specularTex.b * step(64.5 * rcp255, specularTex.b));
@@ -199,6 +193,19 @@ void main() {
 
 		vec3 diffuseRadiance = vec3(0.0);
 		vec3 specularRadiance = vec3(0.0);
+
+		float NdotV = dot(worldNormal, -worldDir);
+		float NdotL = dot(worldNormal, shadowDirWorld);
+		float LdotV = dot(shadowDirWorld, -worldDir);
+
+        // Must use unclamped NdotL & NdotV
+        float invLenH = inversesqrt(2.0 + 2.0 * LdotV);
+        float NdotH = saturate((NdotL + NdotV) * invLenH);
+        float VdotH = saturate(LdotV * invLenH + invLenH);
+        NdotL = saturate(NdotL);
+        NdotV = saturate(NdotV);
+
+        #if defined DIMENSION_OVERWORLD
 
 		// Cloud shadows
 		#ifdef CLOUD_SHADOWS
@@ -217,17 +224,6 @@ void main() {
 			distanceFade = saturate(distanceFade + float(lodMask));
 		#endif
 
-		float NdotV = dot(worldNormal, -worldDir);
-		float NdotL = dot(worldNormal, shadowDirWorld);
-		float LdotV = dot(shadowDirWorld, -worldDir);
-
-        // Must use unclamped NdotL & NdotV
-        float invLenH = inversesqrt(2.0 + 2.0 * LdotV);
-        float NdotH = saturate((NdotL + NdotV) * invLenH);
-        float VdotH = saturate(LdotV * invLenH + invLenH);
-        NdotL = saturate(NdotL);
-        NdotV = saturate(NdotV);
-
 		// Shadows and SSS
 		if (NdotL + sssAmount > EPS) {
 			vec3 shadow = vec3(saturate(NdotL * FLT_MAX));
@@ -237,11 +233,11 @@ void main() {
 
 			// PCSS
 			if (lessThanFLT1(distanceFade)) {
-				shadow *= mix(CalculatePCSS(worldPos, geoNormal * normalOffsetBase, dither, surfaceDepth), vec3(1.0), distanceFade);
+				shadow *= mix(CalculatePCSS(worldPos, worldGeoNormal * normalOffsetBase, dither, surfaceDepth), vec3(1.0), distanceFade);
 			}
 
 			#ifdef SCREEN_SPACE_SHADOWS
-				float contactShadow = ScreenSpaceShadow(screenPos, viewPos + viewNormal * normalOffsetBase, dither, sssAmount);
+				float contactShadow = ScreenSpaceShadow(screenPos, viewPos + viewGeoNormal * normalOffsetBase, dither, sssAmount);
 			#else
 				const float contactShadow = 1.0;
 			#endif
@@ -249,13 +245,13 @@ void main() {
 			// Subsurface scattering
 			if (sssAmount > EPS) {
 				vec3 beta = approxSqrt(saturate(normalize(albedo)));
-				vec3 sigmaA = oms(beta) * 16.0 / (sssAmount * SUBSURFACE_SCATTERING_STRENGTH);
-				vec3 sigmaS = 4.0 * beta * sssAmount;
+				vec3 sigmaA = oms(beta) * 8.0 / (sssAmount * SUBSURFACE_SCATTERING_STRENGTH);
+				vec3 sigmaS = 2.0 * beta * sssAmount;
 
 				float phase = HenyeyGreensteinPhase(-LdotV, 0.7) * 0.25 + uniformPhase * 0.75;
 				vec3 sss = sigmaS * phase * exp2(-rLOG2 * surfaceDepth * (sigmaS + sigmaA));
 
-				float cutout = float(clamp(materialID, 1000u, 1003u) == materialID || clamp(materialID, 27u, 28u) == materialID);
+				float cutout = float(materialID >= MATERIAL_FOLIAGE_BASE && materialID != MAT_LEAVES);
 				sss *= mix(1.0, contactShadow, saturate(distanceFade + cutout * 0.75));
 
 				diffuseRadiance += sunlightBase * sss * SUBSURFACE_SCATTERING_BRIGHTNESS;
@@ -267,6 +263,8 @@ void main() {
 				specularRadiance += shadow * SpecularGGX(VdotH, NdotV, NdotL, NdotH, material.roughness, material.reflectance) * NdotL;
 			}
 		}
+
+        #endif // DIMENSION_OVERWORLD
 
 		// Ambient occlusion
 		#if AO_ENABLED > 0 && !defined SSILVB_ENABLED
@@ -286,8 +284,8 @@ void main() {
 			const float ao = 1.0;
 		#endif
 
-		// Skylight & Blocklight
 		#ifndef SSILVB_ENABLED
+            // Skylight
 			if (lightmap.y > EPS) {
 				// Spherical harmonics skylight
 				vec3 skylight = ConvolvedReconstructSH3(global.skySH, worldNormal);
@@ -298,21 +296,28 @@ void main() {
 				diffuseRadiance += bounce * pow5(lightmap.y) * sunlightBase * ao;
 			}
 
+            // Blocklight
 			if (lightmap.x > EPS) {
 				lightmap.x = CalculateBlocklightFalloff(lightmap.x);
 				diffuseRadiance += lightmap.x * (ao * oms(lightmap.x) + lightmap.x) * blocklightColor;
 			}
+
+            // Minimal ambient light
+            #if defined DIMENSION_OVERWORLD
+                float ambientColor = max(MINIMUM_AMBIENT_BRIGHTNESS, 5e-3 * nightVision);
+            #elif defined DIMENSION_NETHER
+                vec3 ambientColor = (netherColorCustom + 0.5) * (1.0 + nightVision);
+            #endif
+            diffuseRadiance += (worldNormal.y * 0.4 + 0.6) * ambientColor * ao;
 		#endif
 
 		// Handheld light
 		#ifdef HANDHELD_LIGHTING
-			if (heldBlockLightValue + heldBlockLightValue2 > EPS) {
-				float NdotL = saturate(dot(worldNormal, -worldDir));
-				float attenuation = rcp(1.0 + viewDist * viewDist) * NdotL;
-				float irradiance = max(heldBlockLightValue, heldBlockLightValue2) * HELD_LIGHT_BRIGHTNESS;
-
-				diffuseRadiance += irradiance * attenuation * blocklightColor;
-			}
+			HandheldLighting(
+                viewPos, viewGeoNormal, viewNormal, viewPos / -viewDist,
+			    albedo, material.roughness, material.reflectance, dither,
+                diffuseRadiance, specularRadiance
+            );
 		#endif
 
 		// Indirect diffuse lighting
@@ -325,9 +330,6 @@ void main() {
 			#endif
 			diffuseRadiance += YCoCgToRGB(radiance);
 		#endif
-
-		// Minimal ambient light
-		diffuseRadiance += (worldNormal.y * 0.4 + 0.6) * max(MINIMUM_AMBIENT_BRIGHTNESS, 5e-3 * nightVision) * ao;
 
 		// Apply diffuse color (baseColor * (1 - metallic))
 		material.metallic *= 0.2 * lightmap.y + 0.8;
@@ -346,8 +348,7 @@ void main() {
 			sceneOut = material.emissive * albedo;
 		#endif
 		#if EMISSIVE_MODE < 2
-			// Hard-coded emissive
-			sceneOut += HardCodeEmissive(materialID, albedo, worldPos) * EMISSIVE_BRIGHTNESS * albedo;
+			sceneOut += ReadBuiltinEmission(materialPack.y) * luminance(albedo) * albedo;
 		#endif
 
 		sceneOut += diffuseRadiance + specularRadiance;

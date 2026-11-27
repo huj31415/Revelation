@@ -1,12 +1,13 @@
 // Keep Voxy patch path stable: do not emit #extension from shared includes.
-#define INCLUDE_UTILITY_COMPAT
+#define INCLUDE_LIB_UTILITY_COMPAT
 
 #include "/lib/Utility.glsl"
 #include "/lib/water/WaterWave.glsl"
 
-layout(location = 0) out uvec4 materialOut;
-layout(location = 1) out vec4 normalOut;
-layout(location = 2) out vec4 waterOut;
+layout(location = 0) out vec4 albedoOut;
+layout(location = 1) out uvec2 materialOut;
+layout(location = 2) out vec4 normalOut;
+layout(location = 3) out vec4 waterOut;
 
 vec3 VoxyFaceNormal(uint face) {
 	return vec3(
@@ -41,15 +42,15 @@ void voxy_emitFragment(VoxyFragmentParameters parameters) {
 	vec4 baseColor = parameters.sampledColour * parameters.tinting;
 	vec2 lightmap = vec2(0.0, saturate((parameters.lightMap.y - 0.03125) * 1.06667));
 
-	bool waterMask = parameters.customId == 10003u;
-	uint materialId = waterMask ? 3u : 2u;
+	uint surfaceID = DecodeMaterialID(int(parameters.customId));
+	bool waterMask = surfaceID == MAT_WATER;
+	uint materialId = waterMask || surfaceID == MAT_NETHER_PORTAL ? surfaceID : MAT_GLASS;
 
 	vec3 geoNormal = VoxyFaceNormal(parameters.face);
 	vec2 encodedNormal = OctEncodeSnorm(geoNormal);
 
 	materialOut.x = Pack2x8U(lightmap);
 	materialOut.y = materialId;
-	materialOut.zw = uvec2(0u);
 
 	normalOut.xy = normalOut.zw = encodedNormal;
 
@@ -78,11 +79,10 @@ void voxy_emitFragment(VoxyFragmentParameters parameters) {
 		float depthBack = texelFetch(vxDepthTexOpaque, texelPos, 0).x;
 		vec3 viewPosBack = ScreenToViewPos(vec3(screenCoord, depthBack));
 		vec3 worldPosBack = transMAD(gbufferModelViewInverse, viewPosBack);
-		float waterDepth = distance(worldPos, worldPosBack);
 
-		waterOut = vec4(waterDepth * rcp255, Pack2x8(encodedWaterNormal), 0.0, 1.0);
+		float waterDepth = distance(worldPos, worldPosBack);
+		waterOut = vec4(waterDepth * rcp255, Pack2x8(encodedWaterNormal * 0.5 + 0.5), 0.0, 1.0);
 	} else {
-		materialOut.z = Pack2x8U(baseColor.xy);
-		materialOut.w = Pack2x8U(baseColor.zw);
+		albedoOut = baseColor;
 	}
 }

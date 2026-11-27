@@ -1,3 +1,6 @@
+#if !defined INCLUDE_LIB_ATMOSPHERE_COMMON
+#define INCLUDE_LIB_ATMOSPHERE_COMMON
+
 /*
 --------------------------------------------------------------------------------
 
@@ -22,6 +25,11 @@
 #define ATMOSPHERE_SKY_SAMPLES 32 // [16 24 32 40 48 56 64 72 80 88 96 104 112 120 128]
 #define ATMOSPHERE_TLUT_SAMPLES 64 // [16 24 32 40 48 56 64 72 80 88 96 104 112 120 128]
 #define ATMOSPHERE_MSLUT_SAMPLES 24 // [16 24 32 40 48 56 64 72 80 88 96 104 112 120 128]
+
+#define ApplyFog(scene, fog) ((scene) * fog[1] + fog[0])
+
+#define ProjectSkyMap(dir) ProjectHammerWeighted(dir)
+#define UnprojectSkyMap(uv) UnprojectHammerWeighted(uv)
 
 //================================================================================================//
 
@@ -87,7 +95,7 @@ const float moonDistance = 3.8440e8;
 const float moonAngularRadius = atan(moonRadius / moonDistance);
 const float moonSolidAngle = TAU * (1.0 - cos(moonAngularRadius));
 
-const vec3 moonAlbedo = vec3(0.136) * exp2(NIGHT_BRIGHTNESS);
+const vec3 moonAlbedo = vec3(0.75, 0.95, 1.0) * 0.15 * exp2(NIGHT_BRIGHTNESS);
 const vec3 moonRadiance = moonAlbedo * sunIrradiance;
 const vec3 moonIrradiance = moonRadiance * moonSolidAngle;
 
@@ -351,7 +359,13 @@ bool AtmosphereSetupRay(inout vec3 rayPos, vec3 rayDir, out float tMax, out bool
 		rayPos += rayDir * tTop - upVector;
 	}
 
-	float tBottom = RaySphereIntersectNearest(rayPos, rayDir, atmosphere.bottomRadius);
+	#ifndef PLANET_GROUND
+        float groundRadius = max(atmosphere.bottomRadius - 5e3, 1e3);
+	    float tBottom = RaySphereIntersectNearest(rayPos, rayDir, groundRadius);
+    #else
+    	float tBottom = RaySphereIntersectNearest(rayPos, rayDir, atmosphere.bottomRadius);
+	#endif
+
 	float tTop = RaySphereIntersectNearest(rayPos, rayDir, atmosphere.topRadius);
 
 	if (tBottom < 0.0) {
@@ -372,20 +386,11 @@ bool AtmosphereSetupRay(inout vec3 rayPos, vec3 rayDir, out float tMax, out bool
 }
 
 vec3 RaymarchScattering(vec3 rayPos, vec3 rayDir, vec3 sunDir) {
-	float cosTheta = dot(rayDir, sunDir);
-
-	#ifndef PLANET_GROUND
-		// Hacks to simulate atmosphere on the ground
-		if (rayDir.y < 0.0) {
-			rayDir.y *= saturate(exp2(atmosphereViewHeight * 1e-3 - atmosphere.topRadius * 1e-3));
-			rayDir = normalize(rayDir);
-		}
-	#endif
-
 	float tMax;
 	bool groundHit;
 	if (AtmosphereSetupRay(rayPos, rayDir, tMax, groundHit)) return vec3(0.0);
 
+	float cosTheta = dot(rayDir, sunDir);
 	vec2 phaseValue = AtmospherePhase(cosTheta);
 
 	// Adaptive sample count
@@ -420,6 +425,7 @@ vec3 RaymarchScattering(vec3 rayPos, vec3 rayDir, vec3 sunDir) {
 	}
 
 	// Ground diffuse
+	#ifdef PLANET_GROUND
 	if (groundHit) {
 		float planetHeight = length(rayPos);
 		vec3 upVector = rayPos / planetHeight;
@@ -429,6 +435,7 @@ vec3 RaymarchScattering(vec3 rayPos, vec3 rayDir, vec3 sunDir) {
 
 		lum += atmosphere.groundAlbedo * rPI * saturate(sunZenithCos) * transmittance * transmittanceToSun;
 	}
+	#endif
 
 	return lum;
 }
@@ -454,8 +461,10 @@ void ExponentialHeightFog(
 
 	// In-scatter
 	vec3 inscatter = sunColor * (atmosphereScatteringCoeff * AtmospherePhase(LdotV));
-	inscatter += ambColor * (atmosphereScatteringCoeff * vec2(1.0));
+	inscatter += ambColor * (atmosphereScatteringCoeff * vec2(rPI));
 	inscatter *= (1.0 - transmittance) * rcp(betaT);
 
 	background = background * transmittance + inscatter;
 }
+
+#endif // INCLUDE_LIB_ATMOSPHERE_COMMON

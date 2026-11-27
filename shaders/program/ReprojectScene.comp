@@ -28,6 +28,7 @@ writeonly restrict uniform image2D colorimg4;
 
 //======// Function //============================================================================//
 
+#include "/lib/universal/Fetch.glsl"
 #include "/lib/universal/Transform.glsl"
 
 //======// Main //================================================================================//

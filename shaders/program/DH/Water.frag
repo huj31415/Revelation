@@ -17,10 +17,11 @@
 
 //======// Output //==============================================================================//
 
-/* RENDERTARGETS: 7,8,12 */
-layout(location = 0) out uvec4 materialOut;
-layout(location = 1) out vec4 normalOut;
-layout(location = 2) out vec4 waterOut;
+/* RENDERTARGETS: 6,7,8,12 */
+layout(location = 0) out vec4 albedoOut;
+layout(location = 1) out uvec2 materialOut;
+layout(location = 2) out vec4 normalOut;
+layout(location = 3) out vec4 waterOut;
 
 //======// Uniform //=============================================================================//
 
@@ -54,11 +55,11 @@ in vec3 worldPos;
 
 //======// Main //================================================================================//
 void main() {
-	ivec2 texel = ivec2(gl_FragCoord.xy);
+	ivec2 texelPos = ivec2(gl_FragCoord.xy);
 	float alpha = smoothstep(sqr(far - 32.0), sqr(far - 16.0), sdot(worldPos));
-	float dither = BlueNoise(texel, frameCounter);
+	float dither = BlueNoise(texelPos, frameCounter);
 
-	if (alpha < dither || lessThanFLT1(loadDepth0(texel))) {
+	if (alpha < dither || lessThanFLT1(loadDepth0(texelPos))) {
 		discard;
 		return;
 	}
@@ -66,7 +67,7 @@ void main() {
 	vec3 geoNormal = normalize(cross(dFdx(worldPos), dFdy(worldPos)));
 	normalOut.xy = OctEncodeSnorm(geoNormal);
 
-	if (materialID == 3u) { // water
+	if (materialID == MAT_WATER) { // water
 		vec3 worldDir = normalize(worldPos - gbufferModelViewInverse[3].xyz);
 
 		#ifdef PHYSICS_OCEAN
@@ -86,19 +87,25 @@ void main() {
 			worldNormal = tbnMatrix * worldNormal;
 		#endif
 
-		float depthBack = loadDepth1Lod(texel);
-		vec3 viewPosBack = ScreenToViewPos(vec3(gl_FragCoord.xy * scaledTexelSize, depthBack));
+		float depthBack = loadDepth1Lod(texelPos);
+		vec3 viewPosBack = ScreenToViewPosLod(vec3(gl_FragCoord.xy * scaledTexelSize, depthBack));
 		vec3 worldPosBack = transMAD(gbufferModelViewInverse, viewPosBack);
 
 		vec2 encodedNormal = OctEncodeSnorm(worldNormal);
 		normalOut.zw = encodedNormal;
 
-		waterOut = vec4(distance(worldPos, worldPosBack) * rcp255, Pack2x8(encodedNormal), 0.0, 1.0);
+        float waterDepth = distance(worldPos, worldPosBack) * rcp255;
+		waterOut = vec4(waterDepth, Pack2x8(encodedNormal * 0.5 + 0.5), 0.0, 1.0);
 	} else {
 		normalOut.zw = normalOut.xy;
-
-		materialOut.z = Pack2x8U(vertColor.xy);
-		materialOut.w = Pack2x8U(vertColor.zw);
+        albedoOut = vertColor;
+        #ifdef DISTANT_HORIZONS_TEXTURES
+            if (dh_hasTexture()) {
+                vec4 albedo = dh_sampleTexture();
+                vec3 clampedColor = saturate(albedoOut.rgb * (albedo.rgb * 2.0));
+                albedoOut.rgb = mix(albedoOut.rgb, clampedColor, albedo.a);
+            }
+        #endif
 		waterOut = vec4(0.0);
 	}
 

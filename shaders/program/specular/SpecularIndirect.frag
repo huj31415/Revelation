@@ -61,14 +61,6 @@ void main() {
 
 		vec3 viewPos = ScreenToViewPos(screenPos);
 
-		#if defined LOD_MOD
-			bool lodMask = screenPos.z > 1.0 - EPS;
-			if (lodMask) {
-				screenPos.z = loadDepth0Lod(texelPos);
-				viewPos = ScreenToViewPosLod(screenPos);
-			}
-		#endif
-
 		vec3 worldPos = mat3(gbufferModelViewInverse) * viewPos;
 		vec3 worldDir = normalize(worldPos);
 		worldPos += gbufferModelViewInverse[3].xyz;
@@ -78,6 +70,6 @@ void main() {
 		vec2 lightmap = Unpack2x8U(loadMaterialPack(texelPos).x);
 
 		float dither = BlueNoise(texelPos, frameCounter);
-		specularOut = CalculateSpecularReflections(material, worldNormal, screenPos, worldDir, viewPos, lightmap.y, dither);
+		specularOut = CalculateSpecularReflections(material, worldNormal, worldDir, viewPos, lightmap.y, dither);
 	}
 }

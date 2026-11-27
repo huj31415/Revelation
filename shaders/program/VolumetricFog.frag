@@ -24,8 +24,8 @@ out uvec4 packedFogData;
 
 //======// Uniform //=============================================================================//
 
+uniform sampler2DShadow shadowtex1;
 uniform sampler2D shadowtex0;
-uniform sampler2D shadowtex1;
 uniform sampler2D shadowcolor0;
 uniform sampler2D shadowcolor1;
 
@@ -44,7 +44,12 @@ uniform sampler2D shadowcolor1;
 #include "/lib/lighting/shadow/Common.glsl"
 
 #include "/lib/atmosphere/Common.glsl"
+
+#if defined DIMENSION_NETHER
+#include "/lib/atmosphere/NetherFog.glsl"
+#else
 #include "/lib/atmosphere/AtmosphericFog.glsl"
+#endif
 
 #include "/lib/water/WaterFog.glsl"
 
@@ -61,7 +66,8 @@ void main() {
 
 	vec3 viewPos = ScreenToViewPosRaw(screenPos);
 	#if defined LOD_MOD
-		if (screenPos.z > 1.0 - EPS) {
+        bool lodMask = screenPos.z > 1.0 - EPS;
+		if (lodMask) {
 			screenPos.z = loadDepth0Lod(texelPos);
 			viewPos = ScreenToViewPosRawLod(screenPos);
 		}
@@ -73,7 +79,9 @@ void main() {
 
 	mat2x3 volFogData = mat2x3(vec3(0.0), vec3(1.0));
 
-	#ifdef VOLUMETRIC_FOG
+    #if defined DIMENSION_NETHER
+		volFogData = RaymarchNetherFog(gbufferModelViewInverse[3].xyz, worldPos, dither, 24);
+	#elif defined VOLUMETRIC_FOG
 		if (isEyeInWater == 0) {
 			volFogData = RaymarchAtmosphericFog(gbufferModelViewInverse[3].xyz, worldPos, dither, VF_MAX_SAMPLES);
 		}
@@ -85,7 +93,15 @@ void main() {
 	#endif
 
 	// Temporal reprojection
-	vec2 prevCoord = ReprojectScreenPos(screenPos).xy;
+	vec3 prevViewPos = worldPos + cameraMovement * step(0.56, screenPos.z);
+	prevViewPos = transMAD(gbufferPreviousModelView, prevViewPos);
+	vec3 prevNdcPos = projMAD(gbufferPreviousProjection, prevViewPos) * rcp(-prevViewPos.z);
+    #if defined LOD_MOD
+        if (lodMask) {
+            prevNdcPos = projMAD(lodPrevProjection, prevViewPos) * rcp(-prevViewPos.z);
+        }
+    #endif
+	vec2 prevCoord = prevNdcPos.xy * 0.5 + 0.5;
 
 	if (saturate(prevCoord) == prevCoord && !historyReset) {
         float rand = InterleavedGradientNoise(gl_FragCoord.xy, frameCounter);

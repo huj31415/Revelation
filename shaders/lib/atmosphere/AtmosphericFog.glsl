@@ -1,3 +1,6 @@
+#if !defined INCLUDE_LIB_ATMOSPHERE_ATMOSPHERIC_FOG
+#define INCLUDE_LIB_ATMOSPHERE_ATMOSPHERIC_FOG
+
 #include "/lib/atmosphere/Rainbow.glsl"
 #include "/lib/atmosphere/clouds/Common.glsl"
 
@@ -14,12 +17,12 @@ vec2 CalculateFogDensity(vec3 rayPos, float uniformFog) {
 	rayPos += cameraPosition;
 
 	// float rayLength = length(rayPos + vec3(0.0, planetRadius, 0.0));
-	vec2 density = exp2(abs(rayPos.y - VF_HEIGHT) * falloffScale);
+	vec2 density = saturate(exp2(abs(rayPos.y - VF_HEIGHT) * falloffScale));
 
 #if VF_NOISE_QUALITY == LOW
 	rayPos.xz -= vec2(1.0, 0.75) * worldTimeCounter;
 
-	float noise = texture(noisetex, rayPos.xz * 0.002).z;
+	float noise = texture(noisetex, rayPos.xz * 0.001).z;
 #elif VF_NOISE_QUALITY == MEDIUM
 	vec3 windOffset = vec3(0.07, 0.04, 0.05) * worldTimeCounter;
 
@@ -30,43 +33,40 @@ vec2 CalculateFogDensity(vec3 rayPos, float uniformFog) {
 	noise -= Pseudo3DNoise(rayPos * 4.0 - windOffset);
 #endif
 
-	density.y *= sqr(noise) * (2.0 + biomeSandstorm * 8.0 + biomeSnowstorm * 4.0);
-	density += uniformFog * linearstep(cloudLayer0.maxHeight, cloudLayer0.minHeight, rayPos.y + planetRadius);
+	density.y *= sqr(noise) * (0.5 + biomeSandstorm * 2.0 + biomeSnowstorm);
+	density += uniformFog * linearstep(512.0, 384.0, rayPos.y);
 
 	return density;
 }
 
 //================================================================================================//
 
-#if !defined CLOUD_SHADOWS || defined PASS_SKY_MAP
+#if !defined CLOUD_SHADOWS || defined PASS_GEN_SKY_MAP
 	#undef VF_CLOUD_SHADOWS
 #endif
 
-mat2x3 RaymarchAtmosphericFog(vec3 startPos, vec3 endPos, float dither, uint steps) {
-	float rayLength = sdot(endPos - startPos);
+mat2x3 RaymarchAtmosphericFog(vec3 rayStart, vec3 rayEnd, float dither, uint steps) {
+	float rayLength = sdot(rayEnd - rayStart);
 	float norm = inversesqrt(rayLength);
 	rayLength *= norm;
 
-	vec3 rayDir = (endPos - startPos) * norm;
-
-	// Adaptive step count
-	steps = min(steps, uint(float(steps) * 0.4 + rayLength * rcp(16.0)));
-	float rSteps = rcp(float(steps));
+	vec3 rayDir = (rayEnd - rayStart) * norm;
 
 	float maxDist = lodRenderDist;
 	rayLength = min(rayLength, maxDist);
 
-	// Squared step distribution
-	float stepLength = rayLength * rSteps * rSteps;
-	vec3 rayStep = rayDir * stepLength;
+    float stepCount = float(steps);
+    float stepInverse = 1.0 / stepCount;
 
-	vec3 shadowStart = projMAD(shadowProjection, transMAD(shadowModelView, startPos));
-	vec3 shadowStep = mat3(shadowModelView) * rayStep * diagonal3(shadowProjection);
+	vec3 shadowStart = projMAD(shadowProjection, transMAD(shadowModelView, rayStart));
+	vec3 shadowDir = mat3(shadowModelView) * rayDir * diagonal3(shadowProjection);
 
 	float LdotV = dot(shadowDirWorld, rayDir);
-	vec2 phase = AtmospherePhase(LdotV);
 
-	float mieDensityMult = VF_MIE_DENSITY * 5e2 * (1.0 + wetness * VF_MIE_DENSITY_RAIN_MULT);
+    // Do not use the HG-D phase as it amplifies flaws when visibility is missing
+	vec2 phase = vec2(AirPhase(LdotV), DualLobePhase(LdotV, 0.7, -0.3, 0.25));
+
+	float mieDensityMult = VF_MIE_DENSITY * 2e3 * (1.0 + wetness * VF_MIE_DENSITY_RAIN_MULT);
 
 	#ifdef VF_TIME_FADE
 		mieDensityMult *= max(wetness, sqr(1.0 - timeNoon) - timeSunset * 0.25);
@@ -91,17 +91,24 @@ mat2x3 RaymarchAtmosphericFog(vec3 startPos, vec3 endPos, float dither, uint ste
 		fogMieScattering
 	);
 
-	float uniformFog = (8.0 + wetness * VF_MIE_DENSITY_RAIN_MULT * 8.0) / maxDist;
+	float uniformFog = (1.0 + wetness * VF_MIE_DENSITY_RAIN_MULT * 2.0) / maxDist;
 
 	vec3 scatteringSun = vec3(0.0);
 	vec3 scatteringSky = vec3(0.0);
 	vec3 transmittance = vec3(1.0);
 
-	for (uint i = 0u; i < steps; ++i) {
-		// Squared step distribution
-		float fi = float(i) + dither;
-		vec3 rayPos = startPos + rayStep * sqr(fi);
-		vec3 shadowPos = shadowStart + shadowStep * sqr(fi);
+    for (float i = 0.0; i < stepCount; ++i) {
+        vec2 t01 = vec2(i, i + 1.0) * stepInverse;
+
+        // Square distribution
+        t01 *= t01;
+        t01 *= rayLength;
+
+        float t = mix(t01.x, t01.y, dither);
+        float dt = t01.y - t01.x;
+
+		vec3 rayPos = rayStart + rayDir * t;
+		vec3 shadowPos = shadowStart + shadowDir * t;
 
 		vec2 stepDensity = CalculateFogDensity(rayPos, uniformFog);
 
@@ -113,7 +120,7 @@ mat2x3 RaymarchAtmosphericFog(vec3 startPos, vec3 endPos, float dither, uint ste
 			vec3 sampleShadow = vec3(1.0);
 			if (saturate(shadowScreenPos) == shadowScreenPos) {
 				ivec2 shadowTexel = ivec2(shadowScreenPos.xy * realShadowMapRes);
-				sampleShadow = step(shadowScreenPos.z, vec3(texelFetch(shadowtex1, shadowTexel, 0).x));
+				sampleShadow = vec3(texture(shadowtex1, shadowScreenPos));
 
 				float sampleDepth0 = step(shadowScreenPos.z, texelFetch(shadowtex0, shadowTexel, 0).x);
 				if (sampleShadow.x != sampleDepth0) {
@@ -124,8 +131,7 @@ mat2x3 RaymarchAtmosphericFog(vec3 startPos, vec3 endPos, float dither, uint ste
 		#else
 			float sampleShadow = 1.0;
 			if (saturate(shadowScreenPos) == shadowScreenPos) {
-				ivec2 shadowTexel = ivec2(shadowScreenPos.xy * realShadowMapRes);
-				sampleShadow = step(shadowScreenPos.z, texelFetch(shadowtex1, shadowTexel, 0).x);
+				sampleShadow = texture(shadowtex1, shadowScreenPos);
 			}
 		#endif
 	#else
@@ -146,7 +152,7 @@ mat2x3 RaymarchAtmosphericFog(vec3 startPos, vec3 endPos, float dither, uint ste
 
 		float stepSize = 4.0;
 		vec3 lightPos = rayPos;
-		for (uint i = 0u; i < 3u; ++i) {
+		for (uint j = 0u; j < 3u; ++j) {
 			stepSize *= 1.5;
 			lightPos += shadowDirWorld * stepSize;
 
@@ -156,12 +162,12 @@ mat2x3 RaymarchAtmosphericFog(vec3 startPos, vec3 endPos, float dither, uint ste
         vec3 transmittanceToSun = exp(-fogExtinctionCoeff * opticalDepthSun) * sampleShadow;
 
 		vec3 stepExtinction = fogExtinctionCoeff * stepDensity;
-		vec3 stepTransmittance = exp2(-rLOG2 * 2.0 * fi * stepLength * stepExtinction);
+		vec3 stepTransmittance = exp(-dt * stepExtinction);
 
 		vec3 stepIntegral = transmittance * oms(stepTransmittance) / maxEps(stepExtinction);
 
 		// https://zhuanlan.zhihu.com/p/457997155
-		float fms = 0.9 * oms(exp2(-128.0 * mean(stepExtinction)));
+		float fms = 0.9 * oms(exp2(-256.0 * mean(stepExtinction)));
 		vec2 msEnergy = phase + uniformPhase * fms / oms(fms);
 
 		scatteringSun += fogScatteringCoeff * (stepDensity * msEnergy) * stepIntegral * transmittanceToSun;
@@ -196,3 +202,5 @@ mat2x3 RaymarchAtmosphericFog(vec3 startPos, vec3 endPos, float dither, uint ste
 
 	return mat2x3(scattering, transmittance);
 }
+
+#endif // INCLUDE_LIB_ATMOSPHERE_ATMOSPHERIC_FOG

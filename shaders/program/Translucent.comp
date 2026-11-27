@@ -40,7 +40,13 @@ writeonly uniform image2D colorimg3; // Lighting output
 #include "/lib/universal/Random.glsl"
 
 #include "/lib/atmosphere/Common.glsl"
+#include "/lib/atmosphere/clouds/Common.glsl"
+
+#if defined DIMENSION_NETHER
+#include "/lib/atmosphere/NetherFog.glsl"
+#else
 #include "/lib/atmosphere/AtmosphericFog.glsl"
+#endif
 
 #include "/lib/water/WaterFog.glsl"
 
@@ -48,10 +54,13 @@ writeonly uniform image2D colorimg3; // Lighting output
 
 #include "/lib/lighting/Common.glsl"
 #include "/lib/lighting/shadow/Render.glsl"
+#ifdef HANDHELD_LIGHTING
+	#include "/lib/lighting/Handheld.glsl"
+#endif
 
 #include "/lib/lighting/SSRT.glsl"
 
-vec4 CalculateSpecularReflections(vec3 screenPos, vec3 viewPos, vec3 worldNormal, vec3 worldDir, float dither, float skylight, bool waterMask) {
+vec4 CalculateSpecularReflections(vec3 viewPos, vec3 worldNormal, vec3 worldDir, float dither, float skylight, bool waterMask) {
 	float NdotV = abs(dot(worldNormal, worldDir));
 	vec3 rayDir = worldDir + worldNormal * NdotV * 2.0;
 
@@ -59,20 +68,21 @@ vec4 CalculateSpecularReflections(vec3 screenPos, vec3 viewPos, vec3 worldNormal
 
 	vec3 reflection = vec3(0.0);
 	if (skylight > EPS && isEyeInWater == 0) {
-		vec3 skyRadiance = textureBicubic(skyEnvMapTex, ProjectCubemap(rayDir, 96.0)).rgb;
+		vec3 skyRadiance = textureBicubic(skyEnvMapTex, ProjectSkyMap(rayDir)).rgb;
 		reflection = skyRadiance * smoothstep(0.3, 0.7, skylight);
+	}
+
+	viewPos += mat3(gbufferModelView) * worldNormal * saturate(length(viewPos) * 3e-4);
+
+    vec3 hitPos;
+	if (ScreenSpaceRaytrace(viewPos, mat3(gbufferModelView) * rayDir, dither, SSRT_MAX_SAMPLES, hitPos)) {
+		float edgeFade = hitPos.x * hitPos.y * oms(hitPos.x) * oms(hitPos.y);
+		edgeFade *= 1e2 + cube(saturate(1.0 - gbufferModelViewInverse[2].y)) * 2e3;
+		reflection += (texture(colortex4, scaleScreenUv(hitPos.xy)).rgb - reflection) * saturate(edgeFade);
 	}
 
 	float ior = waterMask ? isEyeInWater == 1 ? 1.0 / WATER_IOR : WATER_IOR : GLASS_IOR;
 	float fresnel = FresnelDielectricN(NdotV, ior);
-	uint raySteps = uint(SSRT_MAX_SAMPLES * (fresnel * 0.5 + 0.5));
-
-	viewPos += mat3(gbufferModelView) * worldNormal * saturate(length(viewPos) * 3e-4);
-	if (ScreenSpaceRaytrace(viewPos, mat3(gbufferModelView) * rayDir, dither, raySteps, screenPos)) {
-		float edgeFade = screenPos.x * screenPos.y * oms(screenPos.x) * oms(screenPos.y);
-		edgeFade *= 1e2 + cube(saturate(1.0 - gbufferModelViewInverse[2].y)) * 2e3;
-		reflection += (texture(colortex4, scaleScreenUv(screenPos.xy)).rgb - reflection) * saturate(edgeFade);
-	}
 
 	return vec4(reflection * fresnel, 1.0 - fresnel);
 }
@@ -84,10 +94,10 @@ void main() {
 	uvec2 materialPack = loadMaterialPack(texelPos).xy;
 
 	uint materialID = materialPack.y;
-	bool notParticle = materialID != 500u;
+	bool notParticle = materialID != MAT_TRANSLUCENT_PARTICLE;
 
 	// Skip opaque fragments
-	if (clamp(materialID, 2u, 3u) != materialID && notParticle) return;
+	if (materialID != MAT_GLASS && materialID != MAT_WATER && materialID != MAT_NETHER_PORTAL && notParticle) return;
 
 	vec3 screenPos = vec3(texelToUvScaled(texelPos), loadDepth0(texelPos));
 	#if defined LOD_MOD
@@ -114,39 +124,46 @@ void main() {
 
 	vec2 lightmap = Unpack2x8U(materialPack.x);
 	float dither = BlueNoise(texelPos, frameCounter + 4);
+    vec3 f0 = vec3(F0FromIOR(waterMask ? WATER_IOR : GLASS_IOR));
 
 	if (isEyeInWater == 0) {
 		vec3 sceneOut = loadSceneMain(texelPos);
 
 		// Front to back fog
-		#ifdef VOLUMETRIC_FOG
-			vec3 screenPosBack = vec3(screenPos.xy, loadDepth1(texelPos));
-			vec3 viewPosBack = ScreenToViewPos(screenPosBack);
-			vec3 worldPosBack = transMAD(gbufferModelViewInverse, viewPosBack);
-			mat2x3 airFog = RaymarchAtmosphericFog(worldPos, worldPosBack, dither, VF_MAX_SAMPLES >> 1);
-			sceneOut = ApplyFog(sceneOut, airFog);
+        vec3 screenPosBack = vec3(screenPos.xy, loadDepth1(texelPos));
+        vec3 viewPosBack = ScreenToViewPos(screenPosBack);
+        vec3 worldPosBack = transMAD(gbufferModelViewInverse, viewPosBack);
+        #if defined DIMENSION_NETHER
+			mat2x3 volFogData = RaymarchNetherFog(worldPos, worldPosBack, dither, 16);
+			sceneOut = ApplyFog(sceneOut, volFogData);
+	    #elif defined VOLUMETRIC_FOG
+			mat2x3 volFogData = RaymarchAtmosphericFog(worldPos, worldPosBack, dither, VF_MAX_SAMPLES >> 1);
+			sceneOut = ApplyFog(sceneOut, volFogData);
+		#else
+			vec3 fogRay = worldPosBack - worldPos;
+
+			float rayLengthSquared = sdot(fogRay);
+			float rayLengthInverse = inversesqrt(maxEps(rayLengthSquared));
+			float rayLength = min(rayLengthSquared * rayLengthInverse, lodRenderDist);
+			fogRay *= rayLengthInverse;
+
+			float startHeight = eyeAltitude + worldPos.y - VF_HEIGHT;
+
+			ExponentialHeightFog(
+				global.directIlluminance * eyeSkylightSmooth,
+				global.skyUpIlluminance * eyeSkylightSmooth,
+				rayLength,
+				startHeight,
+				startHeight + rayLength * fogRay.y,
+				dot(shadowDirWorld, fogRay),
+				sceneOut
+			);
 		#endif
 
-		// Process water
+		// Water fog
 		if (waterMask) {
 			mat2x3 waterFog = AnalyticWaterFog(lightmap.y, waterData.x * 255.0, dot(shadowDirWorld, worldDir));
 			sceneOut = ApplyFog(sceneOut, waterFog);
-
-			// Skybox reflection for occluded water
-			if (materialID == 2u) {
-				vec3 worldNormal = OctDecodeUnorm(Unpack2x8(waterData.y));
-
-				float NdotV = abs(dot(worldNormal, worldDir));
-				vec3 rayDir = worldDir + worldNormal * NdotV * 2.0;
-
-				vec2 skyViewCoord = ProjectCubemap(rayDir, 96.0);
-				vec3 skyRadiance = textureBicubic(skyEnvMapTex, skyViewCoord).rgb;
-
-				vec3 reflection = skyRadiance * smoothstep(0.3, 0.7, lightmap.y);
-				float fresnel = FresnelDielectricN(NdotV, WATER_IOR);
-
-				sceneOut = mix(sceneOut, reflection, fresnel);
-			}
 		}
 
 		imageStore(colorimg0, texelPos, vec4(sceneOut, 0.0));
@@ -157,14 +174,14 @@ void main() {
 	// Translucent lighting
 	vec4 lightingOut = vec4(0.0, 0.0, 0.0, 1.0);
 
-	vec3 geoNormal, worldNormal;
-	FetchNormalData(texelPos, geoNormal, worldNormal);
+	vec3 worldGeoNormal, worldNormal;
+	FetchNormalData(texelPos, worldGeoNormal, worldNormal);
 
 	float NdotL = 1.0;
 
 	if (notParticle) {
 		// Specular indirect
-		lightingOut = CalculateSpecularReflections(screenPos, viewPos, worldNormal, worldDir, dither, lightmap.y, waterMask);
+		lightingOut = CalculateSpecularReflections(viewPos, worldNormal, worldDir, dither, lightmap.y, waterMask);
 
 		NdotL = dot(worldNormal, shadowDirWorld);
 	} else {
@@ -175,23 +192,22 @@ void main() {
 		lightingOut.rgb += CalculateBlocklightFalloff(lightmap.x) * blocklightColor;
 	}
 
-	// Cloud shadows
-	#ifdef CLOUD_SHADOWS
-		vec2 cloudShadowCoord = WorldToCloudShadowScreenPos(worldPos).xy;
-		float cloudShadow = textureBicubic(cloudShadowTex, saturate(cloudShadowCoord)).x;
-	#else
-		float cloudShadow = 1.0 - wetness * 0.96;
-	#endif
-
 	// Sunlight
-	vec3 sunlightMult = cloudShadow * saturate(lightmap.y * 1e6) * global.directIlluminance;
-	if (NdotL > EPS) {
-		vec3 normalOffset = geoNormal * (worldDistSquared * worldDistInverse * 2e-3 + 2e-2) * (2.0 - saturate(NdotL));
+	if (NdotL > EPS && lightmap.y > EPS) {
+		vec3 normalOffset = worldGeoNormal * (worldDistSquared * worldDistInverse * 2e-3 + 2e-2) * (2.0 - saturate(NdotL));
 		float surfaceDepth;
 		vec3 shadow = CalculatePCSS(worldPos, normalOffset, dither, surfaceDepth);
 
 		if (dot(shadow, vec3(1.0)) > EPS) {
-			shadow = saturate(shadow) * sunlightMult;
+            // Cloud shadows
+            #ifdef CLOUD_SHADOWS
+                vec2 cloudShadowCoord = WorldToCloudShadowScreenPos(worldPos).xy;
+                float cloudShadow = textureBicubic(cloudShadowTex, saturate(cloudShadowCoord)).x;
+            #else
+                float cloudShadow = 1.0 - wetness * 0.96;
+            #endif
+
+			shadow = saturate(shadow * cloudShadow) * global.directIlluminance;
 
 			if (notParticle) {
 				float NdotV = -dot(worldNormal, worldDir);
@@ -203,13 +219,33 @@ void main() {
                 NdotL = saturate(NdotL);
                 NdotV = saturate(NdotV);
 
-				float f0 = F0FromIOR(waterMask ? WATER_IOR : GLASS_IOR);
-				lightingOut.rgb += shadow * SpecularGGX(VdotH, NdotV, NdotL, NdotH, TRANSLUCENT_ROUGHNESS, vec3(f0));
+				lightingOut.rgb += shadow * SpecularGGX(VdotH, NdotV, NdotL, NdotH, TRANSLUCENT_ROUGHNESS, f0);
 			} else {
 				lightingOut.rgb += shadow * rPI;
 			}
 		}
 	}
+
+	#ifdef HANDHELD_LIGHTING
+		vec3 viewDir = viewPos * -worldDistInverse;
+		if (notParticle) {
+            vec3 viewNormal = mat3(gbufferModelView) * worldNormal;
+            vec3 viewGeoNormal = mat3(gbufferModelView) * worldGeoNormal;
+            vec3 diffuse = vec3(0.0);
+            HandheldLighting(
+                viewPos, viewGeoNormal, viewNormal, viewDir, vec3(1.0),
+                TRANSLUCENT_ROUGHNESS, f0, dither,
+                diffuse, lightingOut.rgb
+            );
+        } else {
+            vec3 specular = vec3(0.0);
+            HandheldLighting(
+                viewPos, viewDir, viewDir, viewDir, vec3(1.0),
+		        1.0, f0, dither,
+                lightingOut.rgb, specular
+            );
+        }
+	#endif
 
 	imageStore(colorimg3, texelPos, lightingOut);
 }

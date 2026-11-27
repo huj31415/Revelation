@@ -38,7 +38,7 @@ screen.Parallax=视差
 screen.Emissive=自发光
 screen.SubsurfaceScattering=次表面散射
 screen.Transparent=半透明
-screen.WaterParams=水参数
+screen.WaterParams=水体参数
 screen.MiscMaterials=杂项
 
 screen.SuperResolution=§l超分辨率
@@ -53,15 +53,15 @@ screen.TonemappingParams=色调映射参数
 
 
 # OPTIONS
-option.INFO=§f§o§lRevelation
-value.INFO.0=§c§o§lAlpha
-value.INFO.1=§a§o§lBeta
-value.INFO.2=§b§o§lRelease
-option.AUTHOR=§f§o§l作者
+option.INFO=§f§3§lRevelation
+value.INFO.0=§c§lAlpha
+value.INFO.1=§a§lBeta
+value.INFO.2=§b§lRelease
+option.AUTHOR=§f§3§l作者
 option.AUTHOR.comment=版权所有 (C) 2026 HaringPro. Apache-2.0 许可证
-value.AUTHOR.0=§o§lHaringPro
+value.AUTHOR.0=§lHaringPro
 
-option.RP_SUPPORT=§fPBR 资源包支持
+option.RP_SUPPORT=§f§3PBR §f资源包支持
 option.RENDER_MODE=§f渲染模式
 value.RENDER_MODE.0=§b§l离线渲染
 value.RENDER_MODE.1=§e§l实时渲染
@@ -104,10 +104,10 @@ suffix.CLOUD_TAAU_SCALE=x
 option.CLOUD_TAAU_CLIPPING=方差裁切
 option.CLOUD_TAAU_CLIPPING.comment=将历史帧云数据裁剪到当前 3×3 邻域统计范围（均值±标准差）内，防止云层重影。
 option.CLOUD_MAX_ACCUM_FRAMES=最大累积帧数
-option.CLOUD_TAAU_ANTIFLICKER=抗闪烁
 
 option.CLOUD_LOW_SAMPLES_MIN=最低主步进采样数
 option.CLOUD_LOW_SAMPLES_MAX=最高主步进采样数
+option.CLOUD_EMPTY_SPACE_SKIP=空区跳过
 option.CLOUD_LOW_SUNLIGHT_SAMPLES=阳光步进采样数
 option.CLOUD_LOW_WIND_SPEED=风速
 suffix.CLOUD_LOW_WIND_SPEED=m/s
@@ -202,6 +202,7 @@ option.RAIN_SCALE_Y=雨雪缩放-纵向
 option.WAVING_FOLIAGE=植物晃动
 option.WAVING_FOLIAGE_SPEED=晃动速度
 option.WAVING_FOLIAGE_STRENGTH=晃动强度
+option.INTERACTIVE_PLANT=植物交互
 option.UNLABELLED_FOILAGE_DETECTION=植物判定补充
 
 
@@ -244,10 +245,11 @@ option.SCREEN_SPACE_SHADOWS=屏幕空间阴影
 option.SCREEN_SPACE_SHADOWS_SAMPLES=屏幕空间阴影采样数
 
 option.BLOCKLIGHT_BRIGHTNESS=方块光亮度
-option.BLOCKLIGHT_COLOR_R=方块光颜色-§4红
-option.BLOCKLIGHT_COLOR_G=方块光颜色-§2绿
-option.BLOCKLIGHT_COLOR_B=方块光颜色-§1蓝
+option.BLOCKLIGHT_COLOR_R=方块光颜色-§c红
+option.BLOCKLIGHT_COLOR_G=方块光颜色-§a绿
+option.BLOCKLIGHT_COLOR_B=方块光颜色-§9蓝
 option.HANDHELD_LIGHTING=手持光照
+option.HANDHELD_SHADOWS=手持光照阴影
 option.HELD_LIGHT_BRIGHTNESS=手持光照亮度
 
 option.NIGHT_BRIGHTNESS=夜间亮度
@@ -321,7 +323,6 @@ option.SUBSURFACE_SCATTERING_RADIUS=次表面散射半径
 option.SSRT_MAX_SAMPLES=光线追踪采样数
 option.SSRT_REFINEMENT=光线追踪重采样
 option.SSRT_REFINEMENT_STEPS=重采样精度
-option.SSRT_SKY_TRACING=追踪天空
 
 option.SPECULAR_IMPORTANCE_SAMPLING_BIAS=重要性采样偏度
 option.SPECULAR_IMPORTANCE_SAMPLING_BIAS.comment=缩放 GGX 可见法线采样的随机参数，使样本偏向镜面波瓣中心。值越高镜面噪点越少，但可能丢失粗糙表面的宽波瓣贡献。
@@ -332,6 +333,7 @@ option.ROUGH_REFLECTIONS_THRESHOLD=粗糙反射阈值
 option.REFLECTION_FILTER=反射过滤
 
 option.RAYTRACED_REFRACTION=光线追踪折射
+option.RAYTRACED_REFRACTION.comment=实验性功能，尚未完善。
 option.REFRACTION_SAMPLES=折射采样数
 
 # Transparent
@@ -343,21 +345,21 @@ option.WATER_FOG_DENSITY=水雾密度
 option.WATER_IOR=水体折射率
 option.WATER_PARALLAX_SAMPLES=水体视差采样数
 
-option.WATER_ABSORPTION_R=水体吸收系数-§4红
-option.WATER_ABSORPTION_G=水体吸收系数-§2绿
-option.WATER_ABSORPTION_B=水体吸收系数-§1蓝
-option.WATER_SCATTERING_R=水体散射系数-§4红
-option.WATER_SCATTERING_G=水体散射系数-§2绿
-option.WATER_SCATTERING_B=水体散射系数-§1蓝
+option.WATER_ABSORPTION_R=水体吸收系数-§c红
+option.WATER_ABSORPTION_G=水体吸收系数-§a绿
+option.WATER_ABSORPTION_B=水体吸收系数-§9蓝
+option.WATER_SCATTERING_R=水体散射系数-§c红
+option.WATER_SCATTERING_G=水体散射系数-§a绿
+option.WATER_SCATTERING_B=水体散射系数-§9蓝
 
 option.TRANSLUCENT_ROUGHNESS=半透明粗糙度
 option.GLASS_IOR=玻璃折射率
 
 # Misc
 option.DEFAULT_DIELECTRIC_F0=默认电介质F0
-option.SELECTION_BOX_COLOR_R=选择框颜色-§4红
-option.SELECTION_BOX_COLOR_G=选择框颜色-§2绿
-option.SELECTION_BOX_COLOR_B=选择框颜色-§1蓝
+option.SELECTION_BOX_COLOR_R=选择框颜色-§c红
+option.SELECTION_BOX_COLOR_G=选择框颜色-§a绿
+option.SELECTION_BOX_COLOR_B=选择框颜色-§9蓝
 
 
 # Post-Processing
@@ -428,9 +430,6 @@ option.PURKINJE_SHIFT=浦肯野效应
 option.PURKINJE_SHIFT.comment=模拟人眼在低光照下视锥细胞→视杆细胞切换的色觉偏移：暗处颜色向蓝绿偏移（视杆细胞敏感色），红色减弱。光照越暗效果越强。
 option.PURKINJE_SHIFT_STRENGTH=浦肯野效应强度
 option.PURKINJE_SHIFT_NOISE=浦肯野效应噪声
-option.PURKINJE_SHIFT_R=浦肯野效应-§4红
-option.PURKINJE_SHIFT_G=浦肯野效应-§2绿
-option.PURKINJE_SHIFT_B=浦肯野效应-§1蓝
 
 option.VIGNETTE_ENABLED=暗角
 option.VIGNETTE_STRENGTH=暗角强度
@@ -469,6 +468,10 @@ value.ACES_HDR_TARGET_GAMUT.0=禁用色域压缩
 value.ACES_HDR_TARGET_GAMUT.1=Rec.2020
 value.ACES_HDR_TARGET_GAMUT.2=P3-D65
 
+option.COLOR_CONTRAST=对比度
+suffix.COLOR_CONTRAST=%
+option.COLOR_SATURATION=饱和度
+suffix.COLOR_SATURATION=%
 option.GAMMA_CORRECTION=伽马校正
 
 option.CAS_ENABLED=对比度自适应锐化(CAS)
@@ -491,11 +494,14 @@ value.UPSCALE_MODE.1=FSR 1.0
 # Compatibility
 option.MOD_BLOCK_SUPPORT=模组方块支持
 option.PHYSICS_OCEAN_SUPPORT=物理海洋支持
-option.FORCE_DISABLE_SUBGROUP_OPS=§4强制禁用子组操作
+option.FORCE_DISABLE_SUBGROUP_OPS=§c强制禁用子组操作
 
 # Debug
 option.WHITE_WORLD=纯白世界
 option.DEBUG_NORMALS=测试法线
+value.DEBUG_NORMALS.0=关
+value.DEBUG_NORMALS.1=纹理
+value.DEBUG_NORMALS.2=几何
 option.DEBUG_ATMOSPHERE_LUTS=测试大气 LUT
 option.DEBUG_SKY_MAP=测试天空盒映射
 option.DEBUG_BLOOM_TILES=测试泛光

@@ -1,3 +1,6 @@
+#if !defined INCLUDE_LIB_UNIVERSAL_UNIFORM
+#define INCLUDE_LIB_UNIVERSAL_UNIFORM
+
 uniform sampler2D noisetex;
 
 uniform sampler2D colortex0;
@@ -10,7 +13,6 @@ uniform sampler2D colortex6;
 uniform usampler2D colortex7;
 uniform sampler2D colortex8;
 uniform sampler2D colortex9;
-uniform sampler2D colortex10;
 uniform usampler2D colortex11;
 uniform sampler2D colortex12;
 uniform usampler2D colortex13;
@@ -159,31 +161,13 @@ uniform vec3 sunDirWorld;
 uniform vec3 moonDirWorld;
 uniform vec3 shadowDirWorld;
 uniform vec3 shadowDirView;
+uniform vec3 netherColorCustom;
 
 uniform bool historyReset;
 
 //================================================================================================//
 
-#if defined VOXY
-	uniform sampler2D vxDepthTexOpaque;
-	uniform sampler2D vxDepthTexTrans;
-
-	uniform int vxRenderDistance;
-
-	uniform mat4 vxProj;
-	uniform mat4 vxProjInv;
-	uniform mat4 vxProjPrev;
-
-	#define lodDepthTex0 vxDepthTexTrans
-	#define lodDepthTex1 vxDepthTexOpaque
-
-	#define lodRenderDist float(vxRenderDistance * 16)
-
-	#define lodProjection vxProj
-	#define lodProjectionInv vxProjInv
-	#define lodPrevProjection vxProjPrev
-
-#elif defined DISTANT_HORIZONS
+#if defined DISTANT_HORIZONS
 
 	uniform sampler2D dhDepthTex0;
 	uniform sampler2D dhDepthTex1;
@@ -206,6 +190,26 @@ uniform bool historyReset;
 	#define lodProjectionInv dhProjectionInverse
 	#define lodPrevProjection dhPreviousProjection
 
+#elif defined VOXY
+
+	uniform sampler2D vxDepthTexOpaque;
+	uniform sampler2D vxDepthTexTrans;
+
+	uniform int vxRenderDistance;
+
+	uniform mat4 vxProj;
+	uniform mat4 vxProjInv;
+	uniform mat4 vxProjPrev;
+
+	#define lodDepthTex0 vxDepthTexTrans
+	#define lodDepthTex1 vxDepthTexOpaque
+
+	#define lodRenderDist float(vxRenderDistance * 16)
+
+	#define lodProjection vxProj
+	#define lodProjectionInv vxProjInv
+	#define lodPrevProjection vxProjPrev
+
 #else // Fallback
 
 	#define lodDepthTex0 depthtex0
@@ -223,3 +227,5 @@ uniform bool historyReset;
 	uniform float HdrGamePaperWhiteBrightness;
 	uniform float HdrUIBrightness;
 #endif
+
+#endif // INCLUDE_LIB_UNIVERSAL_UNIFORM

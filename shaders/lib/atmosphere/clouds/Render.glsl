@@ -1,3 +1,6 @@
+#if !defined INCLUDE_LIB_CLOUDS_RENDER
+#define INCLUDE_LIB_CLOUDS_RENDER
+
 /*
 --------------------------------------------------------------------------------
 
@@ -30,32 +33,16 @@
 
 //================================================================================================//
 
-// Referring to Unreal Engine
-// For Wrenninge MS
-float[cloudMsCount] SetupParticipatingMediaPhases(float primaryPhase, float falloff) {
-	float phases[cloudMsCount];
-	phases[0] = primaryPhase;
-
-	for (uint ms = 1u; ms < cloudMsCount; ++ms) {
-		phases[ms] = mix(uniformPhase, primaryPhase, falloff);
-		falloff *= falloff;
-	}
-
-	return phases;
-}
-
-float CloudVolumeOpticalDepth(vec3 rayPos, vec3 rayDir, float noise, uint steps) {
-	float rSteps = 1.0 / float(steps);
-	float rayLength = cloudLayer0.thickness * (1.75 - rayDir.y);
+float CloudVolumeOpticalDepth(vec3 rayPos, vec3 rayDir, float noise) {
+	const uint steps = uint(CLOUD_LOW_SUNLIGHT_SAMPLES);
+	const float rSteps = 1.0 / float(steps);
+	float rayLength = cloudLayer0.thickness / max(rayDir.y, 0.5);
 
 	float stepLength = rayLength * rSteps * rSteps;
 	vec3 rayStep = rayDir * stepLength;
 
-	// Early exit if transmittance is too small (optimization)
-	float threshold = -log(0.005) / (cloudLayer0.coeff.extinction * stepLength);
-
 	float sumDensity = 0.0;
-	for (uint i = 0u; i < steps && sumDensity < threshold; ++i) {
+	for (uint i = 0u; i < steps; ++i) {
 		float fi = float(i);
 		vec3 samplePos = rayPos + rayStep * sqr(fi + noise);
 
@@ -64,7 +51,8 @@ float CloudVolumeOpticalDepth(vec3 rayPos, vec3 rayDir, float noise, uint steps)
 		// if (abs(heightFraction - 0.5) > 0.5) break; // Skip if outside the clouds
 
 		float temp;
-		float density = CloudVolumeDensity(samplePos, heightFraction, temp, i < 3u);
+		uint sampleMode = i < 3u ? cloudDensityModeDetail : cloudDensityModeBase;
+		float density = CloudVolumeDensity(samplePos, heightFraction, temp, sampleMode);
 		sumDensity += density * (fi + 0.5);
 	}
 
@@ -72,7 +60,7 @@ float CloudVolumeOpticalDepth(vec3 rayPos, vec3 rayDir, float noise, uint steps)
 }
 
 // [Wrenninge et al., 2013]
-float CloudMultiScatteringApproxOz(float opticalDepth, float phase) {
+float CloudMultiScatteringApproxWrenninge(float opticalDepth, float phase) {
 	float scatteringFalloff = cloudMsFalloffA;
 	float extinctionFalloff = cloudMsFalloffB;
 
@@ -91,18 +79,17 @@ float CloudMultiScatteringApproxOz(float opticalDepth, float phase) {
 	return scattering;
 }
 
-vec2 CloudMultiScatteringApproxHaringPro(float sunlightOD, float phase, float coarseExtinction, vec3 lightDir) {
+vec2 CloudMultiScatteringApproxHaringPro(float sunlightOD, float phase, float sigmaT, float omega, float msVolume, vec3 lightDir) {
 	// https://zhuanlan.zhihu.com/p/457997155
-    const float omega = 0.99;
-	float fms = omega * oms(exp2(-320.0 * coarseExtinction));
-    float msBase = fms / (1.0 - fms);
+	float fms = omega * oms(exp2(-192.0 * sigmaT));
 
-    float scatteringSun = exp(-sunlightOD) * phase; // Accurate single scattering
-    scatteringSun += rcp(1.0 + sunlightOD) * mix(phase, uniformPhase, fms) * msBase;
+    float scatteringSun = phase + uniformPhase * fms / (1.0 - fms);
+    scatteringSun *= exp(-sunlightOD);
+    scatteringSun += msVolume / (1.0 + sunlightOD * 0.5);
 
     // Estimate the transmittance to the zenith using sunlight optical depth
-    float skylightOD = sunlightOD * (lightDir.y + 0.05); // Multiply by sin(elevation angle) to convert to the zenith OD
-    float scatteringSky = 4.0 / (1.0 + skylightOD); // 1 / (1 + x) curve to approximate MS, 4.0 is a magic number
+    float skylightOD = sunlightOD * max(lightDir.y, 0.1); // Multiply by sin(elevation angle) to convert to the zenith OD
+    float scatteringSky = 1.0 / (1.0 + skylightOD); // 1 / (1 + x) curve to approximate MS
 
 	return vec2(scatteringSun, scatteringSky);
 }
@@ -112,13 +99,13 @@ vec2 CloudMultiScatteringApproxHaringPro(float sunlightOD, float phase, float co
 vec3 RenderCloudHigh(vec3 rayPos, vec3 lightDir, float noise, float LdotV) {
 	float density = CloudHighDensity(rayPos.xz);
 	if (density > EPS) {
-		float opticalDepth = density * cloudLayer2.thickness/*  / abs(rayDir.y) */;
-		float transmittance = exp2(-rLOG2 * cloudLayer2.coeff.extinction * opticalDepth);
+		float sigmaT = density * cloudLayer2.coeff.extinction;
+		float transmittance = exp2(-rLOG2 * sigmaT * cloudLayer2.thickness);
 
         // Raymarch optical depth to sun
         const uint steps = 3;
         const float rSteps = 1.0 / float(steps);
-        float rayLength = cloudLayer2.thickness * (1.5 - lightDir.y);
+        float rayLength = cloudLayer2.thickness / max(lightDir.y, 0.5);
         float stepLength = rayLength * rSteps * rSteps;
 
         vec2 rayStep = lightDir.xz * stepLength;
@@ -136,8 +123,7 @@ vec3 RenderCloudHigh(vec3 rayPos, vec3 lightDir, float noise, float LdotV) {
 
 		// Approximate multi-scattering
 		float phase = SampleCloudPhaseLutScalar(LdotV, CLOUD_PHASE_CI);
-		float coarseExtinction = fma(density, 0.8, 0.4) * cloudLayer2.coeff.extinction;
-		vec2 scattering = CloudMultiScatteringApproxHaringPro(opticalDepthSun, phase, coarseExtinction, lightDir);
+		vec2 scattering = CloudMultiScatteringApproxHaringPro(opticalDepthSun, phase, sigmaT, cloudLayer2.coeff.albedo, density + 0.25, lightDir);
 
 		scattering *= oms(transmittance) * cloudLayer2.coeff.albedo;
 		return vec3(scattering, transmittance);
@@ -182,10 +168,13 @@ CloudRenderResult RenderClouds(vec3 rayDir, vec2 noise, vec3 skyRadiance) {
 				float tMax = clamp(intersection.y - intersection.x, 0.0, maxRaymarchingDist);
 
                 // Variable step count based on raymarching distance
-                float stepCount = mix(CLOUD_LOW_SAMPLES_MIN, CLOUD_LOW_SAMPLES_MAX, saturate(tMax * rcp(maxRaymarchingDist)));
-                float stepCountFloor = floor(stepCount);
-                float tMaxFloor = tMax * stepCountFloor / stepCount;
-                stepCountFloor = 1.0 / stepCountFloor;
+                float stepCount = floor(mix(
+                    CLOUD_LOW_SAMPLES_MIN,
+                    CLOUD_LOW_SAMPLES_MAX,
+                    saturate(tMax * rcp(maxRaymarchingDist))
+                ));
+                float invStepCount = rcp(stepCount);
+				float stepLength = tMax * invStepCount;
 
 				vec3 startPos = atmosphereViewPos + rayDir * intersection.x;
 
@@ -193,17 +182,17 @@ CloudRenderResult RenderClouds(vec3 rayDir, vec2 noise, vec3 skyRadiance) {
 
 				vec2 stepScattering = vec2(0.0);
 				float transmittance = 1.0;
+				#ifdef CLOUD_EMPTY_SPACE_SKIP
+                    bool fineSampling = true;
+                    uint emptySampleCount = 0u;
+                    const uint emptySampleLimit = 4u;
+                    const float maxCoarseSpan = cloudLayer0.thickness * 0.125;
+                    bool allowCoarseStride = stepLength <= maxCoarseSpan;
+				#endif
 
 				// Raymarch through the cloud volume
-				for (float i = 0.0; i < stepCount; ++i) {
-                    vec2 t01 = vec2(i, i + 1.0) * stepCountFloor;
-
-                    // Square distribution
-                    t01 *= t01;
-                    t01 *= tMaxFloor;
-
-                    float t = mix(t01.x, t01.y, noise.x);
-                    float dt = t01.y - t01.x;
+				for (int i = 0; i < int(stepCount); ++i) {
+					float t = (float(i) + noise.x) * stepLength;
 
 					vec3 rayPos = startPos + rayDir * t;
 
@@ -211,25 +200,64 @@ CloudRenderResult RenderClouds(vec3 rayDir, vec2 noise, vec3 skyRadiance) {
 					float heightFraction = length(rayPos) * rcp(cloudLayer0.thickness) - cloudLayer0.minHeight / cloudLayer0.thickness;
 					// if (abs(heightFraction - 0.5) > 0.5) break; // Skip if outside the clouds
 
+					#ifdef CLOUD_EMPTY_SPACE_SKIP
+					if (!fineSampling) {
+						float dimensionalProfile;
+						CloudVolumeDensity(
+							rayPos,
+							heightFraction,
+							dimensionalProfile,
+							cloudDensityModeCoarse
+						);
+						if (dimensionalProfile < cloudProfileEpsilon) {
+							if (allowCoarseStride) i++;
+							continue;
+						}
+
+						fineSampling = true;
+						emptySampleCount = 0u;
+						i = max(i - 2, -1);
+						continue;
+					}
+					#endif
+
 					// Compute sample cloud density
 					float dimensionalProfile;
-					float stepDensity = CloudVolumeDensity(rayPos, heightFraction, dimensionalProfile, true);
+					float stepDensity = CloudVolumeDensity(
+						rayPos,
+						heightFraction,
+						dimensionalProfile,
+						cloudDensityModeDetail
+					);
+
+					#ifdef CLOUD_EMPTY_SPACE_SKIP
+					if (stepDensity < cloudDensityEpsilon) {
+						if (++emptySampleCount >= emptySampleLimit) {
+							fineSampling = false;
+							emptySampleCount = 0u;
+						}
+						continue;
+					}
+					emptySampleCount = 0u;
+					#endif
 
 					// Skip if no density
-					if (stepDensity > cloudDensityEpsilon) {
+					if (stepDensity >= cloudDensityEpsilon) {
+						float sigmaT = stepDensity * cloudLayer0.coeff.extinction;
+
 						// Compute the optical depth of sunlight through clouds
-						float opticalDepthSun = CloudVolumeOpticalDepth(rayPos, lightDir, noise.y, CLOUD_LOW_SUNLIGHT_SAMPLES);
+						float opticalDepthSun = CloudVolumeOpticalDepth(rayPos, lightDir, R1(i, noise.y));
 
 						// Approximate multi-scattering
-						float coarseExtinction = dimensionalProfile * approxSqrt(stepDensity) * cloudLayer0.coeff.extinction;
-						vec2 scattering = CloudMultiScatteringApproxHaringPro(opticalDepthSun, phase, coarseExtinction, lightDir);
+                        float msVolume = linearstep(0.25, 1.0, dimensionalProfile);
+                        msVolume *= saturate(3.0 * heightFraction);
+						vec2 scattering = CloudMultiScatteringApproxHaringPro(opticalDepthSun, phase, sigmaT, cloudLayer0.coeff.albedo, msVolume, lightDir);
 
 						// Estimate the ground reflected light
-						float scatteringGround = oms(sqr(dimensionalProfile)) * oms(heightFraction) * lightDir.y;
-						scattering += scatteringGround * uniformPhase;
+						float groundT = rcp(1.0 + sigmaT * heightFraction * cloudLayer0.thickness);
+						scattering += groundT * uniformPhase * lightDir.y;
 
-						float stepOpticalDepth = stepDensity * dt;
-						float stepTransmittance = exp2(-rLOG2 * cloudLayer0.coeff.extinction * stepOpticalDepth);
+						float stepTransmittance = exp2(-rLOG2 * sigmaT * stepLength);
 
 						// Energy-conserving analytical integration from [Hillaire, 2016]
 						float stepIntegral = transmittance * oms(stepTransmittance);
@@ -296,12 +324,12 @@ CloudRenderResult RenderClouds(vec3 rayDir, vec2 noise, vec3 skyRadiance) {
 		vec3 directIlluminance = sunIlluminance + moonIlluminance;
 
 		// Lerp bottom and top sky illuminance based on normalized height
-		float heightFraction = saturate((length(cloudPos) - cloudLayer0.minHeight) * rcp(cloudLayer0.thickness));
-        vec3 skyBottomIlluminance = ConvolvedReconstructSH3(global.skySH, vec3(0.0, -1.0, 0.0));
-		vec3 skyIlluminance = mix(skyBottomIlluminance, global.skyUpIlluminance, heightFraction);
+		// float heightFraction = saturate((length(cloudPos) - cloudLayer0.minHeight) * rcp(cloudLayer0.thickness));
+        // vec3 skyBottomIlluminance = ConvolvedReconstructSH3(global.skySH, vec3(0.0, -1.0, 0.0));
+		// vec3 skyIlluminance = mix(skyBottomIlluminance, global.skyUpIlluminance, heightFraction);
 
 		result.scatteredLight = scatteringBase.x * directIlluminance;
-		result.scatteredLight += scatteringBase.y * rPI * max0(skyIlluminance);
+		result.scatteredLight += scatteringBase.y * global.skyUpIlluminance;
 
 		result.scatteredLight += LightningContribution(cloudPos - atmosphereViewPos) * sqr(scatteringBase.y);
 
@@ -312,3 +340,5 @@ CloudRenderResult RenderClouds(vec3 rayDir, vec2 noise, vec3 skyRadiance) {
 
 	return result;
 }
+
+#endif // INCLUDE_LIB_CLOUDS_RENDER

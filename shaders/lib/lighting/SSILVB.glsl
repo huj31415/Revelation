@@ -1,3 +1,6 @@
+#if !defined INCLUDE_LIB_LIGHTING_SSILVB
+#define INCLUDE_LIB_LIGHTING_SSILVB
+
 // Adapted from "Screen Space sBitMask Lighting with Visibility Bitmask" by Olivier Therrien, et al.
 // https://arxiv.org/pdf/2301.11376
 // https://cdrinmatane.github.io/posts/cgspotlight-slides/
@@ -209,7 +212,7 @@ vec4 CalculateSSILVB(vec2 fragCoord, vec3 viewPos, vec3 worldNormal, float skyli
 
 		float cosN = dot(projN, viewDir) * inversesqrt(projNSqrLen);
 
-		float angN = signMul(acosFast4(satSnorm(cosN)), dot(viewDir, cross(sliceN, projN)));
+		float angN = signMul(acosFast4(clampCos(cosN)), dot(viewDir, cross(sliceN, projN)));
 		float angOff = angN * rPI + 0.5;
 
         float sinN = sin(angN);
@@ -260,7 +263,7 @@ vec4 CalculateSSILVB(vec2 fragCoord, vec3 viewPos, vec3 worldNormal, float skyli
 					fastRcpSqrtNR0(sdot(sampleDirBack)) * dot(sampleDirBack, viewDir)
 				);
 
-				frontBackHorizon = acosFast4(satSnorm(frontBackHorizon));
+				frontBackHorizon = acosFast4(clampCos(frontBackHorizon));
 				frontBackHorizon = saturate(frontBackHorizon * rPI + angOff);
 
 				// map to slice relative distribution
@@ -290,7 +293,19 @@ vec4 CalculateSSILVB(vec2 fragCoord, vec3 viewPos, vec3 worldNormal, float skyli
 	irradiance *= rSliceCount / float(sectorCount);
 	irradiance = vec4(irradiance.rgb, saturate(1.0 - irradiance.a));
 
+    // Skylight
 	vec3 skyIrradiance = ConvolvedReconstructSH3(global.skySH, worldNormal);
 	irradiance.rgb += skyIrradiance * irradiance.a * cube(skylight);
+
+    // Minimal ambient light
+    #if defined DIMENSION_OVERWORLD
+        float ambientColor = max(MINIMUM_AMBIENT_BRIGHTNESS, 5e-3 * nightVision);
+    #elif defined DIMENSION_NETHER
+        vec3 ambientColor = (netherColorCustom + 0.5) * (1.0 + nightVision);
+    #endif
+    irradiance.rgb += ambientColor * irradiance.a;
+
 	return irradiance;
 }
+
+#endif // INCLUDE_LIB_LIGHTING_SSILVB

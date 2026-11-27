@@ -12,6 +12,7 @@
 //======// Utility //=============================================================================//
 
 #include "/lib/Utility.glsl"
+#include "/lib/surface/Emission.glsl"
 
 //======// Output //==============================================================================//
 
@@ -103,8 +104,12 @@ void main() {
         }
     #endif
 
-    vec2 deltaUv1 = dFdx(texCoord) * 0.5;
-    vec2 deltaUv2 = dFdy(texCoord) * 0.5;
+    vec2 deltaUv1 = dFdx(texCoord);
+    vec2 deltaUv2 = dFdy(texCoord);
+    #if (RENDER_SCALE_1000X != 1000) || SR_ENABLE
+        deltaUv1 *= renderScale.x;
+        deltaUv2 *= renderScale.y;
+    #endif
 
 	float dither = BlueNoise(ivec2(gl_FragCoord.xy), frameCounter);
 
@@ -184,7 +189,7 @@ void main() {
 	#endif
 
 	materialOut.x = Pack2x8U(lightmap, dither);
-	materialOut.y = materialID;
+	materialOut.y = WriteBuiltinMaterial(materialID, albedoOut.rgb, fract(worldPos + gbufferModelViewInverse[3].xyz + cameraPosition));
 
 	#if defined MC_SPECULAR_MAP
 		vec4 specularTex = textureGrad(specular, realTexCoord, deltaUv1, deltaUv2);
@@ -193,7 +198,7 @@ void main() {
 	#endif
 
 	// Compute rain puddles
-	#ifdef RAIN_PUDDLES
+	#if defined RAIN_PUDDLES && defined DIMENSION_OVERWORLD
 		if (wetnessCustom > EPS) {
 			ApplyRainPuddleMaterial(albedoOut.rgb, specularTex.rgb, worldPos, normal, geoNormal, lightmap.y);
 		}

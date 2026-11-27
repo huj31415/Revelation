@@ -9,7 +9,7 @@
 --------------------------------------------------------------------------------
 */
 
-#define PASS_CLOUD_SM
+#define PASS_GEN_CLOUD_SHADOW
 
 //======// Input //===============================================================================//
 
@@ -40,56 +40,56 @@ writeonly uniform image2D cloudShadowImg;
 //======// Main //================================================================================//
 void main() {
     ivec2 tid = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(cloudShadowImg);
+    if (any(greaterThanEqual(tid, size))) return;
 
     // Checkerboard render cloud shadow map
     ivec2 offset = checkerboardOffset2x2[frameCounter & 3];
-    if ((tid & 1) == offset || historyReset) {
-        float dither = BlueNoise(tid, frameCounter);
-
-        vec2 uv = (vec2(tid) + dither) / textureSize(cloudShadowTex, 0);
+    if ((tid & 1) == offset || frameCounter == 0) {
+        vec2 uv = (vec2(tid) + 0.5) / size;
         vec3 worldPos = SetupCloudShadowPos(uv);
         vec3 rayPos = worldPos + atmosphereViewPos;
-
-        // Increase steps for lower elevation
-        float steps = float(CLOUD_SHADOW_SAMPLES) * (2.0 - shadowDirWorld.y);
 
         // vec2 intersection = RaySphericalShellIntersection(rayPos, shadowDirWorld, cloudLayer0.minHeight, cloudLayer0.maxHeight);
         float top = RaySphereIntersection(rayPos, shadowDirWorld, cloudLayer0.maxHeight).y;
 	    float bottom = RaySphereIntersection(rayPos, shadowDirWorld, cloudLayer0.minHeight).y;
-	    vec2 intersection = vec2(bottom, top);
-        float stepLength = (intersection.y - intersection.x) * rcp(steps);
-        vec3 rayStep = shadowDirWorld * stepLength;
+        float tMax = clamp(top - bottom, 0.0, 1e5);
+        float tNorm = saturate(tMax * 1e-5);
 
-        rayPos += shadowDirWorld * intersection.x;
-        rayPos += rayStep * fract(dither + PHI);
+        // Variable step count based on raymarching distance
+        float stepCount = floor(float(CLOUD_SHADOW_SAMPLES) * (1.0 + tNorm));
+        float stepLength = tMax * rcp(stepCount);
+        vec3 rayStep = shadowDirWorld * stepLength;
+        rayPos += shadowDirWorld * bottom;
+
+        float dither = BlueNoise(tid, frameCounter >> 2);
+        rayPos += rayStep * dither;
 
         float extinction = 0.0;
         const float threshold = -log2(cloudMinTransmittance) / cloudLayer0.coeff.extinction;
 
         // Raymarch along the light vector
-        for (uint i = 0u; i < uint(steps) && extinction < threshold; ++i, rayPos += rayStep) {
-            // Normalized height in clouds
+        for (uint i = 0u; i < uint(stepCount) && extinction < threshold; ++i, rayPos += rayStep) {
             float heightFraction = length(rayPos) * rcp(cloudLayer0.thickness) - cloudLayer0.minHeight / cloudLayer0.thickness;
-            // if (abs(heightFraction - 0.5) > 0.5) break; // Skip if outside the clouds
 
             float temp;
-            extinction += CloudVolumeDensity(rayPos, heightFraction, temp, false) * stepLength;
+            extinction += CloudVolumeDensity(rayPos, heightFraction, temp, cloudDensityModeBase) * stepLength;
         }
 
         float transmittance = exp2(-rLOG2 * cloudLayer0.coeff.extinction * extinction);
         transmittance = linearstep(cloudMinTransmittance, 1.0, transmittance);
 
-        float strength = linearstep(0.02, 0.05, shadowDirWorld.y) * sqrt(CLOUD_SHADOW_STRENGTH);
+        const float strength = sqrt(CLOUD_SHADOW_STRENGTH);
         float cloudShadow = oms(strength) + transmittance * strength;
 
         // Reproject and accumulate
-        vec3 cloudMidPos = worldPos + shadowDirWorld * dot(intersection, vec2(0.5));
+        vec3 cloudMidPos = worldPos + shadowDirWorld * (top + bottom) * 0.5;
         vec2 prevUV = WorldToCloudShadowPrevScreenPos(cloudMidPos).xy;
 
         if (saturate(prevUV) == prevUV && !historyReset) {
-            const float weight = rcp(32.0);
+            const float alpha = rcp(32.0);
             float prevValue = textureLod(cloudShadowTex, prevUV, 0.0).x;
-            cloudShadow = mix(prevValue, cloudShadow, weight);
+            cloudShadow = mix(prevValue, cloudShadow, alpha);
         }
 
         imageStore(cloudShadowImg, tid, vec4(cloudShadow, 0.0, 0.0, 0.0));

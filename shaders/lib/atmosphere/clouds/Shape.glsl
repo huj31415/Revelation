@@ -1,3 +1,6 @@
+#if !defined INCLUDE_LIB_CLOUDS_SHAPE
+#define INCLUDE_LIB_CLOUDS_SHAPE
+
 /*
 --------------------------------------------------------------------------------
 
@@ -25,9 +28,6 @@
 --------------------------------------------------------------------------------
 */
 
-#if !defined INCLUDE_CLOUDS_SHAPE
-#define INCLUDE_CLOUDS_SHAPE
-
 #include "/lib/atmosphere/clouds/Common.glsl"
 
 //================================================================================================//
@@ -49,84 +49,74 @@ float CloudHighDensity(vec2 rayPos) {
 
     // Sample cloud coverage
     // R: Ci, G: Cs, B: Cc, A: shared
-	vec4 cloudMap = texture(cloudMapHi, rayPos * rcp(384e3));
+	vec4 cloudMap = texture(cloudMapHi, rayPos * rcp(786e3));
 
-    float sharedCoverage = cloudMap.w;
-    if (sharedCoverage < cloudDensityEpsilon) return 0.0;
+    float localCoverage = cloudMap.w;
+    if (localCoverage < cloudDensityEpsilon) return 0.0;
 
 	float activeCoverage = 0.0;
 
 	#ifdef CLOUD_CI
-		float cirrusCoverage = CLOUD_CI_COVERAGE - 0.5 + cloudMap.x;
-		cirrusCoverage = sqr(linearstep(0.35, 1.0, cirrusCoverage));
-		activeCoverage = cirrusCoverage;
+		float coverageCi = cube(saturate(cloudMap.x * (1.0 + CLOUD_CI_COVERAGE) - 0.5));
+		activeCoverage = coverageCi;
 	#endif
 
 	#ifdef CLOUD_CS
-		float cirrostratusCoverage = CLOUD_CS_COVERAGE - 0.5 + cloudMap.y;
-		cirrostratusCoverage = sqr(linearstep(0.5, 1.0, cirrostratusCoverage));
-		activeCoverage += cirrostratusCoverage;
+		float coverageCs = cube(saturate(cloudMap.y * (1.0 + CLOUD_CS_COVERAGE) - 0.5));
+		activeCoverage += coverageCs;
 	#endif
 
 	#ifdef CLOUD_CC
-		float cirrocumulusCoverage = CLOUD_CC_COVERAGE - 0.5 + cloudMap.z;
-		cirrocumulusCoverage = smoothstep(0.45, 1.0, cirrocumulusCoverage);
-		activeCoverage += cirrocumulusCoverage;
+		float coverageCc = cube(saturate(cloudMap.z * (1.0 + CLOUD_CC_COVERAGE) - 0.5) * 2.0);
+		activeCoverage += coverageCc;
 	#endif
 
 	if (activeCoverage < EPS) return 0.0;
 
-	vec2 curlNoise = texture(curlNoise2D, rayPos * 4e-5).xy * 0.25;
+	vec2 curlNoise = texture(curlNoise2D, rayPos * rcp(24e3)).xy;
 
-	vec2 position = rayPos * 2e-4 - windOffset * 1e-4 + curlNoise;
+	vec2 position = rayPos * 1e-3 - windOffset * 5e-4 + curlNoise;
     position *= goldenRotate;
 
-    vec2 lookupPos = position * 0.3 - sharedCoverage * 0.1;
-    vec3 shapes = texture(cirroLutTex, lookupPos).xyz;
-    shapes.z = smoothstep(0.1, 1.0, shapes.z); // Cirrocumulus
+    vec2 lookupPos = position * 0.05 - localCoverage * 0.1;
 
-    // Sharpen shapes with low coverage
-    shapes = mix(pow4(shapes), shapes, dot(cloudMap, vec4(0.25)));
+    vec3 shapes = sqr(texture(cirroLutTex, lookupPos * 2.0).xyz);
+    shapes = mix(shapes, texture(cirroLutTex, lookupPos).xyz, cloudMap.xyz);
 
 	float density = 0.0;
 
 	// Cirrus clouds
 	#ifdef CLOUD_CI
-		density = shapes.x * cirrusCoverage;
+		density = shapes.x * coverageCi;
 	#endif
 
 	// Cirrostratus clouds
 	#ifdef CLOUD_CS
-		density += shapes.y * cirrostratusCoverage;
+		density += shapes.y * coverageCs;
 	#endif
 
 	// Cirrocumulus clouds
 	#ifdef CLOUD_CC
-		density += shapes.z * cirrocumulusCoverage;
+		density += shapes.z * coverageCc;
 	#endif
 
-    density *= sqr(sharedCoverage) * 4.0;
+    density *= sqr(localCoverage) * 8.0;
 	return saturate(density);
 }
 
 //================================================================================================//
 
-#if 0
-	float GetVerticalProfile(float heightFraction, float cloudType) {
-		return texture(verticalLut, vec2(cloudType, heightFraction)).x;
-	}
-#else
-	float GetVerticalProfile(float h, float t) {
-		float stratus = saturate(h * 16.0) * linearstep(0.2, 0.1, h);
-		float stratocumulus = saturate(h * 6.0) * linearstep(0.6, 0.2, h);
-		float cumulus = saturate(h * 8.0) * linearstep(1.0, 0.6, h);
+float GetVerticalProfile(float heightFraction, float cloudType) {
+    return texture(verticalLut, vec2(cloudType, heightFraction)).x;
+}
 
-		float gradient = mix(stratus, stratocumulus, smoothstep(0.0, 0.5, t));
-		return mix(gradient, cumulus, smoothstep(0.5, 1.0, t));
-	}
-#endif
+const float cloudProfileEpsilon = 0.05;
 
-float CloudVolumeDensity(vec3 rayPos, float heightFraction, out float dimensionalProfile, bool detail) {
+const uint cloudDensityModeCoarse = 0u;
+const uint cloudDensityModeBase = 1u;
+const uint cloudDensityModeDetail = 2u;
+
+float CloudVolumeDensity(vec3 rayPos, float heightFraction, out float dimensionalProfile, uint sampleMode) {
 	dimensionalProfile = 0.0;
 
 	// Wind field
@@ -138,74 +128,52 @@ float CloudVolumeDensity(vec3 rayPos, float heightFraction, out float dimensiona
 	rayPos.xz += cameraPosition.xz;
 
 	// Sample cloud map
-	vec2 cloudMap = texture(cloudMapLo, (rayPos.xz * rcp(64e3))).xy;
+	vec2 cloudMap = texture(cloudMapLo, rayPos.xz * rcp(64e3)).xy;
 
-	// Coveage profile
-	vec2 stepEdge = mix(vec2(0.5, 1.0) - CLOUD_CU_COVERAGE * 0.4, vec2(0.1, 0.4), sqr(wetness));
+	// Coverage profile
+	vec2 stepEdge = mix(vec2(0.7, 1.0) - CLOUD_CU_COVERAGE * 0.5, vec2(0.1, 0.3), sqr(wetness));
 	float coverage = linearstep(stepEdge.x, stepEdge.y, cloudMap.x);
 	if (coverage < 0.1) return 0.0;
 
 	float localCoverage = texture(noisetex, rayPos.xz * rcp(512e3) + 0.75).z;
 	coverage *= linearstep(stepEdge.x, stepEdge.y * 0.8, localCoverage);
 
+	// Press heightFraction via raw coverage(cloudMap.x)
+	heightFraction = saturate(heightFraction / cloudMap.x);
+
 	// Vertical profile
-	float type = cloudMap.y * approxSqrt(coverage);
-	// heightFraction = ValueErosion(heightFraction, oms(cloudMap.y) * 0.3);
-	float gradient = GetVerticalProfile(heightFraction, type);
-
-	#if 1
+	float gradient = GetVerticalProfile(heightFraction, cloudMap.y);
 	dimensionalProfile = gradient * coverage;
-	#else
-	dimensionalProfile = saturate(gradient + coverage - 1.0);
-	#endif
-	if (dimensionalProfile < 0.05) return 0.0;
+	if (dimensionalProfile < cloudProfileEpsilon) return 0.0;
 
-	vec3 noisePos = (rayPos - windDir * heightFraction * cloudLayer0.thickness * 0.25) * rcp(2e3);
+	#ifdef CLOUD_EMPTY_SPACE_SKIP
+	if (sampleMode == cloudDensityModeCoarse) return dimensionalProfile;
+	#endif
+
+	vec3 noisePos = rayPos - windDir * heightFraction * cloudLayer0.thickness * 0.3;
 	noisePos.y += dot(noisePos.xz, vec2(0.2, 0.3)); // Reduce repetition pattern
+    noisePos *= rcp(2e3);
 
 	// Add curl noise
-	#if !defined PASS_SKY_MAP
-	if (detail) {
-		vec3 curlNoise = texture(curlNoise3D, noisePos * vec3(2.0, 3.0, 2.0)).xyz;
-		noisePos += curlNoise * gradient * oms(coverage) * 0.4;
+	#if !defined PASS_GEN_SKY_MAP
+	if (sampleMode == cloudDensityModeDetail) {
+		vec3 curlNoise = texture(curlNoise3D, noisePos * 2.0).xyz;
+		noisePos += curlNoise * gradient * oms(coverage) * 0.3;
 	}
 	#endif
 
-	#if 0
-	vec2 billowyNoise = texture(baseNoiseTex, fract(noisePos)).xy;
-
-	// Blend between HF and LF according to dimensionalProfile
-	float baseNoise = mix(billowyNoise.x, billowyNoise.y, approxSqrt(dimensionalProfile));
-	#else
 	float baseNoise = texture(baseNoiseTex, noisePos).x;
-	#endif
 
-	// See [Schneider, 2022]
-	float cloudDensity = dimensionalProfile + (baseNoise - 1.0) * 0.65;
+	// Noise erosion
+    float erosion = oms(baseNoise * gradient) * 0.75;
+	float cloudDensity = dimensionalProfile - erosion;
 	if (cloudDensity < cloudDensityEpsilon) return 0.0;
 
 	float heightFade = smoothstep(0.1, 0.5, heightFraction);
 
-	// Detail erosion
-	// float detailNoise = 0.1;
-
-	// #if !defined PASS_SKY_MAP
-	// if (detail) {
-	// 	noisePos -= baseNoise * 0.1 * windDir + windOffset * 1e-4;
-
-	// 	detailNoise = texture(detailNoiseTex, noisePos * 8.0).x;
-
-	// 	// Transition from wispy shapes to billowy shapes over height
-	// 	detailNoise = sqr(mix(detailNoise, 0.75 - detailNoise * 0.5, heightFade)) * 0.4;
-	// }
-	// #endif
-
-	// cloudDensity = ValueErosion(cloudDensity, detailNoise);
-	// cloudDensity = saturate(cloudDensity - detailNoise * oms(cloudDensity));
-
 	// Density profile
-	cloudDensity *= mix(1.0, inversesqrt(cloudDensity), heightFraction);
+	cloudDensity *= mix(1.0, inversesqrt(cloudDensity), dimensionalProfile);
 	return cloudDensity * mix(CLOUD_CU_DENSITY_B, CLOUD_CU_DENSITY_T, heightFade);
 }
 
-#endif // INCLUDE_CLOUDS_SHAPE
+#endif // INCLUDE_LIB_CLOUDS_SHAPE

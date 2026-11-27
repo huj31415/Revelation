@@ -12,13 +12,13 @@
                 "auto_exposure": true,
                 "motion_jittered": false,
                 "trigger": {
-                    "type": "BEFORE",
-                    "pass": "composite8"
+                    "type": "AFTER",
+                    "pass": "composite7"
                 },
                 "inputs": {
                     "color": {
                         "enabled": true,
-                        "src": "autotex1",
+                        "src": "alttex1",
                         "region": [0, 0, -1, -1]
                     },
                     "depth": {
@@ -28,14 +28,14 @@
                     },
                     "motion_vectors": {
                         "enabled": true,
-                        "src": "autotex8",
+                        "src": "alttex8",
                         "region": [0, 0, -1, -1]
                     }
                 },
                 "outputs": {
                     "upscaled_color": {
                         "enabled": true,
-                        "target": ["autotex1"],
+                        "target": ["alttex1"],
                         "region": [0, 0, -2, -2]
                     }
                 }

@@ -46,6 +46,21 @@ uniform float alphaTestRef;
 
 uniform vec2 scaledViewSize;
 
+#if GBUFFERS_HAND && EMISSIVE_MODE < 2
+uniform int currentRenderedItemId;
+#include "/lib/surface/Emission.glsl"
+
+uint HandEmission(vec3 rgb) {
+	// Iris supplies the default block-state ID for block items and the item ID for sprites such as buckets.
+	uint profile = DecodeMaterialID(currentRenderedItemId);
+	if (currentRenderedItemId == 20001) profile = MAT_BERRIES;
+	if (currentRenderedItemId == 20025) profile = MAT_LAVA_CAULDRON;
+	// The placed beacon uses block-local coordinates. Its item model has a cyan core inside a glass shell.
+	if (profile == MAT_BEACON) profile = rgb.g > 0.94 || rgb.g - rgb.r > 0.36 ? MAT_LAMP : MAT_SOLID;
+	return WriteBuiltinMaterial(profile, rgb, vec3(0.0));
+}
+#endif
+
 //======// Main //================================================================================//
 void main() {
     #if (RENDER_SCALE_1000X != 1000) || SR_ENABLE
@@ -66,11 +81,14 @@ void main() {
 
 	materialOut.x = Pack2x8U(lightmap);
 	#if GBUFFERS_PARTICLES_TRANSLUCENT
-		materialOut.y = 500u;
+		materialOut.y = MAT_TRANSLUCENT_PARTICLE;
 	#elif GBUFFERS_HAND_WATER
-		materialOut.y = 2u;
+		materialOut.y = MAT_GLASS;
 	#else
-	    materialOut.y = 1u;
+		materialOut.y = MAT_SOLID;
+        #if EMISSIVE_MODE < 2
+            materialOut.y = HandEmission(albedo.rgb);
+        #endif
 	#endif
 
 	#if defined MC_SPECULAR_MAP && GBUFFERS_HAND

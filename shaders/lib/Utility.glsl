@@ -1,3 +1,6 @@
+#if !defined INCLUDE_LIB_UTILITY
+#define INCLUDE_LIB_UTILITY
+
 /*
 --------------------------------------------------------------------------------
 
@@ -10,7 +13,7 @@
 */
 
 
-#include "/settings.glsl"
+#include "/lib/Setting.glsl"
 
 #if defined VOXY || defined DISTANT_HORIZONS
 	#define LOD_MOD
@@ -35,12 +38,11 @@
     #define RENDER_SCALE_HALF SR_RENDER_SCALE_FACTOR_HALF
 #endif
 
-#define ApplyFog(scene, fog) ((scene) * fog[1] + fog[0])
-
 #include "/lib/utility/Compat.glsl"
 #include "/lib/utility/Math.glsl"
 #include "/lib/utility/Matrix.glsl"
 #include "/lib/utility/Pack.glsl"
+#include "/lib/utility/MaterialID.glsl"
 #include "/lib/utility/Color.glsl"
 #include "/lib/utility/Interpolate.glsl"
 #include "/lib/utility/Phase.glsl"
@@ -49,3 +51,5 @@
 #include "/lib/utility/Load.glsl"
 #include "/lib/utility/Compute.glsl"
 #include "/lib/utility/RenderScale.glsl"
+
+#endif // INCLUDE_LIB_UTILITY

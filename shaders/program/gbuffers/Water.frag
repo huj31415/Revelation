@@ -86,7 +86,12 @@ void main() {
 
     mat3 tbnMatrix = mat3(tangent, bitangent, geoNormal);
 
-	if (materialID == 3u) { // water
+    #if (RENDER_SCALE_1000X != 1000) || SR_ENABLE
+        deltaUv1 *= renderScale.x;
+        deltaUv2 *= renderScale.y;
+    #endif
+
+	if (materialID == MAT_WATER) { // water
 		ivec2 texelPos = ivec2(gl_FragCoord.xy);
 		vec3 worldDir = normalize(worldPos - gbufferModelViewInverse[3].xyz);
 
@@ -112,14 +117,15 @@ void main() {
             worldNormal = normalize(worldNormal + vec3(rippleSlope * rainStrength, 0.0).xzy);
         }
 
-		float depth1 = loadDepth1(texelPos);
-		vec3 viewPos1 = ScreenToViewPos(vec3(gl_FragCoord.xy * scaledTexelSize, depth1));
-		vec3 worldPos1 = transMAD(gbufferModelViewInverse, viewPos1);
+		float depthBack = loadDepth1(texelPos);
+		vec3 viewPosBack = ScreenToViewPos(vec3(gl_FragCoord.xy * scaledTexelSize, depthBack));
+		vec3 worldPosBack = transMAD(gbufferModelViewInverse, viewPosBack);
 
 		vec2 encodedNormal = OctEncodeSnorm(worldNormal);
 		normalOut.zw = encodedNormal;
 
-		waterOut = vec4(distance(worldPos, worldPos1) * rcp255, Pack2x8(encodedNormal), 0.0, 1.0);
+        float waterDepth = distance(worldPos, worldPosBack) * rcp255;
+		waterOut = vec4(waterDepth, Pack2x8(encodedNormal * 0.5 + 0.5), 0.0, 1.0);
 	} else {
 		albedoOut = textureGrad(tex, texCoord, deltaUv1, deltaUv2) * vertColor;
 
@@ -134,6 +140,7 @@ void main() {
 		#endif
 
         // Apply rain ripples
+        #if defined RAIN_PUDDLES && defined DIMENSION_OVERWORLD
 		if (rainStrength > EPS) {
 			vec3 minecraftPos = worldPos + cameraPosition;
 		    vec3 worldDir = normalize(worldPos - gbufferModelViewInverse[3].xyz);
@@ -142,6 +149,7 @@ void main() {
             rippleSlope *= saturate(4.0 * abs(dot(geoNormal, worldDir))) * saturate(lightmap.y * 5.0 - 4.0);
             worldNormal = normalize(worldNormal + vec3(rippleSlope * rainStrength, 0.0).xzy);
         }
+        #endif
 
 		normalOut.zw = OctEncodeSnorm(worldNormal);
 		waterOut = vec4(0.0);
